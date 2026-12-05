@@ -1,4 +1,5 @@
 import logging
+import os
 import time
 from string import punctuation
 from typing import Any, Optional
@@ -21,6 +22,9 @@ from open_webui.env import (
 from open_webui.models.groups import Groups
 
 log = logging.getLogger(__name__)
+
+AGENT_SERVICE_OPENAI_URL = os.getenv('AITC_AGENT_SERVICE_URL', '').rstrip('/')
+
 
 USER_GROUPS_PLACEHOLDERS = ('{{USER_GROUPS}}', '{{USER_GROUP_IDS}}')
 
@@ -191,7 +195,8 @@ async def get_headers_and_cookies(
         ),
     }
 
-    if ENABLE_FORWARD_USER_INFO_HEADERS and user:
+    is_agent_service = AGENT_SERVICE_OPENAI_URL and str(url).rstrip('/') == f'{AGENT_SERVICE_OPENAI_URL}/v1'
+    if (ENABLE_FORWARD_USER_INFO_HEADERS or is_agent_service) and user:
         headers = include_user_info_headers(headers, user, request=request)
         if metadata and metadata.get('chat_id'):
             headers[FORWARD_SESSION_INFO_HEADER_CHAT_ID] = metadata.get('chat_id')

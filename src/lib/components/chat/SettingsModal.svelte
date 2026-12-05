@@ -48,6 +48,7 @@
 	import AdminAuthentication from '$lib/components/admin/Settings/Authentication.svelte';
 	import AdminConnections from '$lib/components/admin/Settings/Connections.svelte';
 	import AdminModels from '$lib/components/admin/Settings/Models.svelte';
+	import AgentSettings from './Settings/AgentSettings.svelte';
 	import AdminSubagents from '$lib/components/admin/Settings/Subagents.svelte';
 	import AdminEvaluations from '$lib/components/admin/Settings/Evaluations.svelte';
 	import AdminAnalytics from '$lib/components/admin/Analytics.svelte';
@@ -147,6 +148,7 @@
 		shortcuts: $i18n.t('Basics'),
 		connections: $i18n.t('Services'),
 		tools: $i18n.t('Services'),
+		agent: $i18n.t('Services'),
 		personalization: $i18n.t('Preferences'),
 		audio: $i18n.t('Preferences'),
 		data_controls: $i18n.t('Data'),
@@ -163,6 +165,7 @@
 		'admin:connections': $i18n.t('AI'),
 		'admin:models': $i18n.t('AI'),
 		'admin:subagents': $i18n.t('AI'),
+		'admin:agent': $i18n.t('AI'),
 		'admin:integrations': $i18n.t('Tools'),
 		'admin:apps': $i18n.t('Tools'),
 		'admin:documents': $i18n.t('Tools'),
@@ -223,6 +226,7 @@
 			title: $i18n.t('settings.personal.tools.title'),
 			searchPrefixes: ['settings.personal.tools.']
 		},
+		{ id: 'agent', titleKey: 'Agent', title: 'Agent', searchPrefixes: [] },
 		{
 			id: 'personalization',
 			titleKey: 'settings.personal.personalization.title',
@@ -304,6 +308,7 @@
 			title: $i18n.t('settings.admin.subagents.title'),
 			searchPrefixes: ['settings.admin.subagents.']
 		},
+		{ id: 'admin:agent', titleKey: 'Agent', title: 'Agent', searchPrefixes: [] },
 		{
 			id: 'admin:integrations',
 			titleKey: 'settings.admin.integrations.title',
@@ -661,6 +666,17 @@
 								<span>{$i18n.t('settings.personal.tools.title')}</span>
 							</button>
 						{/if}
+					{:else if tabId === 'agent'}
+						<button
+							role="tab"
+							aria-controls="tab-agent"
+							aria-selected={selectedTab === 'agent'}
+							class={tabButtonClass(selectedTab === 'agent')}
+							on:click={() => selectTab('agent')}
+						>
+							<AdminTabIcon id="agent" className="size-3.5" strokeWidth="2" />
+							<span>Agent</span>
+						</button>
 					{:else if tabId === 'personalization'}
 						<button
 							role="tab"
@@ -873,6 +889,10 @@
 				/>
 			{:else if selectedTab === 'admin:models'}
 				<AdminModels bind:tabState />
+			{:else if selectedTab === 'agent'}
+				<AgentSettings />
+			{:else if selectedTab === 'admin:agent'}
+				<AgentSettings admin />
 			{:else if selectedTab === 'admin:subagents'}
 				<AdminSubagents />
 			{:else if selectedTab === 'admin:evaluations'}
