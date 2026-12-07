@@ -51,6 +51,7 @@ from open_webui.models.access_grants import AccessGrants
 from open_webui.models.chats import Chats
 from open_webui.models.config import Config
 from open_webui.models.folders import Folders
+from open_webui.utils.model_ids import is_personal_model
 from open_webui.models.models import Models
 from open_webui.models.notes import Notes
 from open_webui.models.users import UserModel, Users
@@ -2414,7 +2415,8 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             arena_model_ids = [
                 available_model['id']
                 for available_model in request.app.state.MODELS.values()
-                if available_model.get('owned_by') != 'arena' and available_model['id'] not in arena_model_ids
+                if available_model.get('owned_by') != 'arena'
+                and not is_personal_model(available_model['id']) and available_model['id'] not in arena_model_ids
             ]
 
         if isinstance(arena_model_ids, list) and arena_model_ids:
@@ -2424,6 +2426,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                 available_model['id']
                 for available_model in request.app.state.MODELS.values()
                 if available_model.get('owned_by') != 'arena'
+                and not is_personal_model(available_model['id'])
             ]
             selected_model_id = random.choice(arena_model_ids)
 

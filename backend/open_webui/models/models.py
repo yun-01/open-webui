@@ -11,6 +11,7 @@ from open_webui.models.model_history import ModelHistory, ModelHistories, model_
 from open_webui.internal.db import Base, JSONField, get_async_db_context
 from open_webui.models.access_grants import AccessGrant, AccessGrantModel, AccessGrants
 from open_webui.models.groups import Groups
+from open_webui.utils.model_ids import PERSONAL_MODEL_PREFIX
 from open_webui.models.users import User, UserModel, UserResponse, Users
 from open_webui.utils.misc import json_text_variants
 from open_webui.utils.validate import validate_image_url
@@ -494,6 +495,8 @@ class ModelsTable:
             stmt = stmt.filter(Model.base_model_id != None)
 
             if filter:
+                if filter.get('exclude_personal_models'):
+                    stmt = stmt.filter(~Model.id.startswith(PERSONAL_MODEL_PREFIX))
                 query_key = filter.get('query')
                 if query_key:
                     stmt = stmt.filter(

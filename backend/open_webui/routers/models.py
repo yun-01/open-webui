@@ -47,6 +47,7 @@ from open_webui.models.models import (
 from open_webui.storage.provider import Storage
 from open_webui.utils.access_control import filter_allowed_access_grants, has_access, has_permission
 from open_webui.utils.access_control.files import has_access_to_file
+from open_webui.utils.model_ids import is_personal_model
 from open_webui.utils.auth import get_admin_user, get_verified_user
 from open_webui.utils.chat_variables import get_chat_variables_schema
 from open_webui.utils.models import get_all_models
@@ -239,7 +240,7 @@ async def get_models(
     page = max(1, page)
     skip = (page - 1) * limit
 
-    filter = {}
+    filter = {'exclude_personal_models': True}
     if query:
         filter['query'] = query
     if view_option:
@@ -304,7 +305,7 @@ async def get_models(
 
 @router.get('/all', response_model=list[ModelResponse])
 async def get_all_model_records(user=Depends(get_admin_user), db: AsyncSession = Depends(get_async_session)):
-    return await Models.get_all_models(db=db)
+    return [model for model in await Models.get_all_models(db=db) if not is_personal_model(model.id)]
 
 
 @router.get('/base/tags', response_model=list[str])
@@ -462,6 +463,7 @@ async def export_models(
         models = await Models.get_models(db=db, ids=ids)
     else:
         models = await Models.get_models(writable_by_user_id=user.id, db=db, ids=ids)
+    models = [model for model in models if not is_personal_model(model.id)]
     if ids is not None:
         requested = set(ids)
         if requested != {model.id for model in models}:
@@ -798,6 +800,8 @@ class ModelIdForm(BaseModel):
 # Note: We're not using the typical url path param here, but instead using a query parameter to allow '/' in the id
 @router.get('/model', response_model=ModelAccessResponse | None)
 async def get_model_by_id(id: str, user=Depends(get_verified_user), db: AsyncSession = Depends(get_async_session)):
+    if is_personal_model(id):
+        raise HTTPException(status_code=404, detail=ERROR_MESSAGES.MODEL_NOT_FOUND())
     model = await Models.get_model_by_id(id, db=db)
     if model:
         write_access = (

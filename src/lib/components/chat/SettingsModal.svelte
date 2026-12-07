@@ -148,6 +148,7 @@
 		shortcuts: $i18n.t('Basics'),
 		connections: $i18n.t('Services'),
 		tools: $i18n.t('Services'),
+		'ai-models': $i18n.t('Services'),
 		agent: $i18n.t('Services'),
 		personalization: $i18n.t('Preferences'),
 		audio: $i18n.t('Preferences'),
@@ -165,6 +166,7 @@
 		'admin:connections': $i18n.t('AI'),
 		'admin:models': $i18n.t('AI'),
 		'admin:subagents': $i18n.t('AI'),
+		'admin:ai-models': $i18n.t('AI'),
 		'admin:agent': $i18n.t('AI'),
 		'admin:integrations': $i18n.t('Tools'),
 		'admin:apps': $i18n.t('Tools'),
@@ -226,6 +228,7 @@
 			title: $i18n.t('settings.personal.tools.title'),
 			searchPrefixes: ['settings.personal.tools.']
 		},
+		{ id: 'ai-models', titleKey: 'AI 模型', title: 'AI 模型', searchPrefixes: [] },
 		{ id: 'agent', titleKey: 'Agent', title: 'Agent', searchPrefixes: [] },
 		{
 			id: 'personalization',
@@ -308,6 +311,7 @@
 			title: $i18n.t('settings.admin.subagents.title'),
 			searchPrefixes: ['settings.admin.subagents.']
 		},
+		{ id: 'admin:ai-models', titleKey: 'AI 模型', title: 'AI 模型', searchPrefixes: [] },
 		{ id: 'admin:agent', titleKey: 'Agent', title: 'Agent', searchPrefixes: [] },
 		{
 			id: 'admin:integrations',
@@ -666,6 +670,17 @@
 								<span>{$i18n.t('settings.personal.tools.title')}</span>
 							</button>
 						{/if}
+					{:else if tabId === 'ai-models'}
+						<button
+							role="tab"
+							aria-controls="tab-ai-models"
+							aria-selected={selectedTab === 'ai-models'}
+							class={tabButtonClass(selectedTab === 'ai-models')}
+							on:click={() => selectTab('ai-models')}
+						>
+							<AdminTabIcon id="ai-models" className="size-3.5" strokeWidth="2" />
+							<span>AI 模型</span>
+						</button>
 					{:else if tabId === 'agent'}
 						<button
 							role="tab"
@@ -889,6 +904,15 @@
 				/>
 			{:else if selectedTab === 'admin:models'}
 				<AdminModels bind:tabState />
+			{:else if selectedTab === 'ai-models'}
+				<AgentSettings
+					ai
+					onModelsChanged={async () => {
+						await models.set(await getModels());
+					}}
+				/>
+			{:else if selectedTab === 'admin:ai-models'}
+				<AgentSettings admin ai />
 			{:else if selectedTab === 'agent'}
 				<AgentSettings />
 			{:else if selectedTab === 'admin:agent'}

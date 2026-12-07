@@ -258,7 +258,7 @@ from open_webui.utils.middleware import (
     publish_chat_failed_event,
 )
 from open_webui.utils.misc import get_response_error_detail, merge_model_params
-from open_webui.utils.model_ids import strip_provider_model_prefix
+from open_webui.utils.model_ids import is_personal_model, strip_provider_model_prefix
 from open_webui.utils.models import (
     check_model_access,
     get_all_base_models,
@@ -947,6 +947,10 @@ async def get_models(request: Request, refresh: bool = False, user=Depends(get_v
     # Access-filter first so the per-model payload work below only runs for
     # models the caller can actually see.
     models = await get_filtered_models(models, user)
+    models = [
+        model for model in models
+        if not is_personal_model(model['id']) or (model.get('info') or {}).get('user_id') == user.id
+    ]
 
     for model in models:
         info = model.get('info') if isinstance(model.get('info'), dict) else {}
@@ -1159,6 +1163,14 @@ async def chat_completion(
 
     metadata = {}
     try:
+        if is_personal_model(model_id):
+            profile = await Models.get_model_by_id(model_id)
+            if not agent_settings.owns_personal_model(profile, user) or model_item.get('direct', False):
+                raise Exception('Model not found')
+            if model_id not in request.app.state.MODELS:
+                await get_all_models(request, user=user)
+        else:
+            profile = None
         model_info = None
         fallback_model = None
         missing_base_model = False
@@ -1167,11 +1179,13 @@ async def chat_completion(
                 raise Exception('Model not found')
 
             model = request.app.state.MODELS[model_id]
-            model_info = await Models.get_model_by_id(model_id)
+            model_info = profile or await Models.get_model_by_id(model_id)
             missing_base_model = bool(
                 model_info and model_info.base_model_id and model_info.base_model_id not in request.app.state.MODELS
             )
 
+            if missing_base_model and profile:
+                raise Exception('Model not found')
             if missing_base_model and ENABLE_CUSTOM_MODEL_FALLBACK:
                 fallback_model_id = next(
                     (

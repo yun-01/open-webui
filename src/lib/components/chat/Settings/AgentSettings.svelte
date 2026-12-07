@@ -1,8 +1,11 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
+	import PersonalModels from './PersonalModels.svelte';
 
 	export let admin = false;
+	export let ai = false;
+	export let onModelsChanged: () => Promise<void> = async () => {};
 
 	type Role = {
 		id: string;
@@ -16,6 +19,7 @@
 		connection_id: string;
 		model: string;
 		capabilities: string[];
+		personal?: boolean;
 		parameters?: Record<string, unknown>;
 		timeout?: number;
 		max_tokens?: number;
@@ -92,6 +96,30 @@
 	let timeout: number | undefined;
 
 	$: target = settings?.targets[targetId];
+	$: targetOptions = Object.entries(settings?.targets ?? {}).filter(
+		([id]) => (id === 'chat') === ai
+	);
+	$: sharedConnections = Object.fromEntries(
+		Object.entries(catalog.connections).filter(([id]) => !catalog.models[id]?.personal)
+	);
+	$: sharedModels = Object.entries(catalog.models).filter(([, model]) => !model.personal);
+	$: personalModels = Object.entries(catalog.models).filter(([, model]) => model.personal);
+
+	function modelLabel(model: Model | undefined, source: Catalog, fallback = '') {
+		if (!model) return fallback;
+		if (model.personal) return model.name;
+		const duplicate = Object.values(source.models).some(
+			(entry) => !entry.personal && entry !== model && entry.model === model.model
+		);
+		return duplicate
+			? `${model.model} · ${source.connections[model.connection_id]?.name ?? model.connection_id}`
+			: model.model;
+	}
+
+	async function refreshPersonalModels() {
+		await refresh();
+		await onModelsChanged();
+	}
 
 	async function api<T>(path: string, method = 'GET', data?: unknown): Promise<T> {
 		const response = await fetch(`${WEBUI_API_BASE_URL}/agent-settings/${path}`, {
@@ -140,12 +168,15 @@
 		const owner = admin ? 'admin' : 'me';
 		const [current, credentials] = await Promise.all([
 			api<Settings>('me/model-settings'),
-			api<{ items: KeyStatus[] }>(`${owner}/model-connections`)
+			ai
+				? api<{ items: KeyStatus[] }>(`${owner}/model-connections`)
+				: Promise.resolve({ items: [] })
 		]);
 		settings = current;
 		catalog = admin ? await api<Catalog>('admin/model-catalog') : current.catalog;
 		keys = credentials.items;
-		if (!current.targets[targetId]) targetId = Object.keys(current.targets)[0] ?? '';
+		if (!current.targets[targetId] || (targetId === 'chat') !== ai)
+			targetId = Object.keys(current.targets).find((id) => (id === 'chat') === ai) ?? '';
 		if (loadDraft) await loadChoices();
 	}
 
@@ -247,7 +278,9 @@
 </script>
 
 <section class="flex flex-col gap-4 pr-1 pb-4">
-	<h2 class="text-base font-semibold">{admin ? 'Agent 团队设置' : 'Agent 个人设置'}</h2>
+	<h2 class="text-base font-semibold">
+		{ai ? (admin ? 'AI 模型团队设置' : 'AI 模型设置') : admin ? 'Agent 团队设置' : 'Agent 个人设置'}
+	</h2>
 
 	{#if error}<p
 			role="alert"
@@ -257,26 +290,26 @@
 		</p>{/if}
 	{#if notice}<p role="status" class="text-sm text-green-700 dark:text-green-300">{notice}</p>{/if}
 	{#if !settings}
-		{#if pending}<p role="status" class="text-sm">正在读取 Agent 设置…</p>
+		{#if pending}<p role="status" class="text-sm">正在读取设置…</p>
 		{:else}<button type="button" class={button} on:click={() => run(refresh)}>重新加载</button>{/if}
 	{:else}
 		<fieldset class="flex flex-col gap-3" disabled={pending}>
-			<label class="flex flex-col gap-1 text-sm font-medium">
-				Agent
-				<select
-					class={field}
-					aria-label="Agent"
-					value={targetId}
-					on:change={(event) => {
-						targetId = event.currentTarget.value;
-						void run(loadChoices);
-					}}
-				>
-					{#each Object.entries(settings.targets) as [id, item]}
-						<option value={id}>{item.name}</option>
-					{/each}
-				</select>
-			</label>
+			{#if !ai}<label class="flex flex-col gap-1 text-sm font-medium">
+					Agent
+					<select
+						class={field}
+						aria-label="Agent"
+						value={targetId}
+						on:change={(event) => {
+							targetId = event.currentTarget.value;
+							void run(loadChoices);
+						}}
+					>
+						{#each targetOptions as [id, item]}
+							<option value={id}>{item.name}</option>
+						{/each}
+					</select>
+				</label>{/if}
 			{#if target}
 				{#each target.roles as role (role.id)}
 					{@const effective = target.effective[role.id]}
@@ -285,8 +318,10 @@
 					>
 						<div>
 							<div class="text-sm font-medium">
-								{role.name}
-								<span class="text-xs font-normal text-gray-500">· {roleKinds[role.kind]}</span>
+								{ai ? '默认聊天模型' : role.name}
+								{#if !ai}<span class="text-xs font-normal text-gray-500"
+										>· {roleKinds[role.kind]}</span
+									>{/if}
 							</div>
 							<div class="mt-1 text-xs text-gray-600 dark:text-gray-400">
 								{#if admin}
@@ -295,7 +330,7 @@
 										: '独立默认模型'}
 								{:else}
 									{effective?.model_id
-										? (catalog.models[effective.model_id]?.name ?? effective.model_id)
+										? modelLabel(catalog.models[effective.model_id], catalog, effective.model_id)
 										: '尚无生效模型'}
 									{#if effective?.source}
 										· {sources[effective.source] ?? effective.source}{/if}
@@ -314,7 +349,7 @@
 							{/if}
 						</div>
 						<select
-							aria-label={role.name}
+							aria-label={ai ? '默认聊天模型' : role.name}
 							class={field}
 							value={choices[role.id] ?? ''}
 							on:change={(event) => setChoice(role.id, event.currentTarget.value)}
@@ -325,14 +360,30 @@
 							{#if !admin && role.kind === 'subagent'}<option value="follow_main"
 									>跟随我的主代理</option
 								>{/if}
-							{#each Object.entries(catalog.models) as [id, model]}
-								<option
-									value={id}
-									disabled={!role.requires.every((capability) =>
-										model.capabilities.includes(capability)
-									)}>{model.name}</option
-								>
-							{/each}
+							<optgroup label="团队模型">
+								{#each sharedModels as [id, model]}
+									<option
+										value={id}
+										disabled={!role.requires.every((capability) =>
+											model.capabilities.includes(capability)
+										)}
+									>
+										{modelLabel(model, catalog)}
+									</option>
+								{/each}
+							</optgroup>
+							{#if personalModels.length}
+								<optgroup label="我的模型">
+									{#each personalModels as [id, model]}
+										<option
+											value={id}
+											disabled={!role.requires.every((capability) =>
+												model.capabilities.includes(capability)
+											)}>{model.name}</option
+										>
+									{/each}
+								</optgroup>
+							{/if}
 						</select>
 					</div>
 				{/each}
@@ -358,7 +409,15 @@
 			{/if}
 		</fieldset>
 
-		{#if admin}
+		{#if ai && !admin}
+			<PersonalModels
+				connections={sharedConnections}
+				request={api}
+				onChange={refreshPersonalModels}
+			/>
+		{/if}
+
+		{#if ai && admin}
 			<details class="rounded-xl border border-gray-100 dark:border-gray-800 p-3">
 				<summary class="cursor-pointer text-sm font-medium">模型目录</summary>
 				<form
@@ -381,7 +440,7 @@
 							class={field}
 							bind:value={connectionId}
 							required
-							pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{(0, 99)}"
+							pattern={String.raw`[A-Za-z0-9][A-Za-z0-9_.\-]{0,99}`}
 						/></label
 					>
 					<label class="grid gap-1 text-sm"
@@ -409,7 +468,7 @@
 					>
 						<option value="">添加模型</option>
 						{#each Object.entries(catalog.models) as [id, model]}<option value={id}
-								>{model.name}</option
+								>{modelLabel(model, catalog)}</option
 							>{/each}
 					</select>
 					<label class="grid gap-1 text-sm"
@@ -417,7 +476,7 @@
 							class={field}
 							bind:value={modelId}
 							required
-							pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{(0, 99)}"
+							pattern={String.raw`[A-Za-z0-9][A-Za-z0-9_.\-]{0,99}`}
 						/></label
 					>
 					<label class="grid gap-1 text-sm"
@@ -468,53 +527,54 @@
 			</details>
 		{/if}
 
-		<fieldset class="grid gap-3" disabled={pending}>
-			<legend class="text-sm font-semibold mb-2">{admin ? '公司连接 Key' : '个人连接 Key'}</legend>
-			{#each Object.entries(catalog.connections) as [id, connection] (id)}
-				{@const key = keys.find((item) => item.connection_id === id)}
-				<div class="rounded-xl border border-gray-100 dark:border-gray-800 p-3 grid gap-2">
-					<div class="text-sm font-medium">
-						{connection.name}
-						<span class="text-xs font-normal text-gray-500"
-							>· {keyStates[key?.status ?? 'missing'] ?? key?.status}
-							{key?.masked ?? ''}{key?.validation === 'verified' ? ' · 已验证' : ''}</span
-						>
+		{#if ai}<fieldset class="grid gap-3" disabled={pending}>
+				<legend class="text-sm font-semibold mb-2">{admin ? '公司连接 Key' : '个人连接 Key'}</legend
+				>
+				{#each Object.entries(sharedConnections) as [id, connection] (id)}
+					{@const key = keys.find((item) => item.connection_id === id)}
+					<div class="rounded-xl border border-gray-100 dark:border-gray-800 p-3 grid gap-2">
+						<div class="text-sm font-medium">
+							{connection.name}
+							<span class="text-xs font-normal text-gray-500"
+								>· {keyStates[key?.status ?? 'missing'] ?? key?.status}
+								{key?.masked ?? ''}{key?.validation === 'verified' ? ' · 已验证' : ''}</span
+							>
+						</div>
+						<input
+							type="password"
+							autocomplete="new-password"
+							class={field}
+							aria-label={`${connection.name} Key`}
+							placeholder="输入新 Key"
+							bind:value={secrets[id]}
+						/>
+						<div class="flex flex-wrap gap-2">
+							<button
+								type="button"
+								class={button}
+								disabled={!secrets[id]?.trim()}
+								on:click={() => run(() => updateKey(id, 'save'), '已保存连接 Key')}>保存 Key</button
+							>
+							<button
+								type="button"
+								class={button}
+								disabled={key?.status !== 'active'}
+								on:click={() => run(() => updateKey(id, 'test'), '连接验证通过')}>测试连接</button
+							>
+							<button
+								type="button"
+								class={button}
+								disabled={key?.status !== 'active'}
+								on:click={() => {
+									if (window.confirm('撤销后，引用该 Key 的任务也将无法继续调用模型。要撤销吗？'))
+										void run(() => updateKey(id, 'revoke'), '已撤销连接 Key');
+								}}>撤销 Key</button
+							>
+						</div>
 					</div>
-					<input
-						type="password"
-						autocomplete="new-password"
-						class={field}
-						aria-label={`${connection.name} Key`}
-						placeholder="输入新 Key"
-						bind:value={secrets[id]}
-					/>
-					<div class="flex flex-wrap gap-2">
-						<button
-							type="button"
-							class={button}
-							disabled={!secrets[id]?.trim()}
-							on:click={() => run(() => updateKey(id, 'save'), '已保存连接 Key')}>保存 Key</button
-						>
-						<button
-							type="button"
-							class={button}
-							disabled={key?.status !== 'active'}
-							on:click={() => run(() => updateKey(id, 'test'), '连接验证通过')}>测试连接</button
-						>
-						<button
-							type="button"
-							class={button}
-							disabled={key?.status !== 'active'}
-							on:click={() => {
-								if (window.confirm('撤销后，引用该 Key 的任务也将无法继续调用模型。要撤销吗？'))
-									void run(() => updateKey(id, 'revoke'), '已撤销连接 Key');
-							}}>撤销 Key</button
-						>
-					</div>
-				</div>
-			{:else}
-				<p class="text-sm text-gray-500">暂无可用的模型连接。</p>
-			{/each}
-		</fieldset>
+				{:else}
+					<p class="text-sm text-gray-500">暂无可用的模型连接。</p>
+				{/each}
+			</fieldset>{/if}
 	{/if}
 </section>

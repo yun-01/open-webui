@@ -40,10 +40,11 @@ from open_webui.models.users import UserModel
 from open_webui.utils.access_control import check_model_access, has_connection_access, has_permission
 from open_webui.utils.anthropic import ANTHROPIC_VERSION, get_anthropic_models, is_anthropic_url
 from open_webui.utils.auth import get_admin_user, get_verified_user
+from open_webui.routers.agent_settings import SERVICE_URL, owns_personal_model
 from open_webui.utils.headers import get_headers_and_cookies, include_user_info_headers
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.misc import convert_logit_bias_input_to_json
-from open_webui.utils.model_ids import strip_provider_model_prefix
+from open_webui.utils.model_ids import is_personal_model, strip_provider_model_prefix
 from open_webui.utils.payload import (
     apply_model_params_to_body_openai,
     apply_system_prompt_to_body,
@@ -1433,6 +1434,9 @@ async def generate_chat_completion(
 
     model_id = form_data.get('model')
     model_info = await Models.get_model_by_id(model_id)
+    personal_model_id = model_id if is_personal_model(model_id) else None
+    if personal_model_id and not owns_personal_model(model_info, user):
+        raise HTTPException(status_code=404, detail=ERROR_MESSAGES.MODEL_NOT_FOUND())
 
     # Check model info and override the payload
     if model_info:
@@ -1475,6 +1479,11 @@ async def generate_chat_completion(
 
     prefix_id = api_config.get('prefix_id', None)
     payload['model'] = strip_provider_model_prefix(payload['model'], prefix_id)
+
+    if personal_model_id:
+        if not SERVICE_URL or url.rstrip('/') != f'{SERVICE_URL}/v1':
+            raise HTTPException(status_code=404, detail=ERROR_MESSAGES.MODEL_NOT_FOUND())
+        payload['model'] = personal_model_id
 
     # Add user info to the payload if the model is a pipeline
     if 'pipeline' in model and model.get('pipeline'):

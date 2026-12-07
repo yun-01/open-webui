@@ -17,6 +17,12 @@ RUN rm -rf /app/build
 COPY backend/open_webui/main.py /app/backend/open_webui/main.py
 COPY backend/open_webui/utils/headers.py /app/backend/open_webui/utils/headers.py
 COPY backend/open_webui/routers/agent_settings.py /app/backend/open_webui/routers/agent_settings.py
+COPY backend/open_webui/routers/openai.py /app/backend/open_webui/routers/openai.py
+COPY backend/open_webui/models/models.py /app/backend/open_webui/models/models.py
+COPY backend/open_webui/routers/models.py /app/backend/open_webui/routers/models.py
+COPY backend/open_webui/utils/chat.py /app/backend/open_webui/utils/chat.py
+COPY backend/open_webui/utils/middleware.py /app/backend/open_webui/utils/middleware.py
+COPY backend/open_webui/utils/model_ids.py /app/backend/open_webui/utils/model_ids.py
 
 # Use a host-built Vite bundle when Docker Desktop has limited build memory.
 FROM runtime AS prebuilt

@@ -10,6 +10,7 @@ from aiocache import cached
 from fastapi import HTTPException, Request, status
 from open_webui.env import BYPASS_MODEL_ACCESS_CONTROL, GLOBAL_LOG_LEVEL
 from open_webui.functions import generate_function_chat_completion
+from open_webui.utils.model_ids import is_personal_model
 from open_webui.models.models import Models
 from open_webui.models.users import UserModel
 from open_webui.routers.ollama import (
@@ -221,7 +222,8 @@ async def generate_chat_completion(
                 model_ids = [
                     available_model['id']
                     for available_model in list(request.app.state.MODELS.values())
-                    if available_model.get('owned_by') != 'arena' and available_model['id'] not in model_ids
+                    if available_model.get('owned_by') != 'arena'
+                    and not is_personal_model(available_model['id']) and available_model['id'] not in model_ids
                 ]
 
             if isinstance(model_ids, list) and model_ids:
@@ -231,6 +233,7 @@ async def generate_chat_completion(
                     available_model['id']
                     for available_model in list(request.app.state.MODELS.values())
                     if available_model.get('owned_by') != 'arena'
+                    and not is_personal_model(available_model['id'])
                 ]
                 selected_model_id = random.choice(model_ids)
 

@@ -26,7 +26,7 @@
 	<Lock {className} {strokeWidth} />
 {:else if id === 'connections'}
 	<Link {className} {strokeWidth} />
-{:else if id === 'models'}
+{:else if id === 'models' || id === 'ai-models'}
 	<svg
 		aria-hidden="true"
 		xmlns="http://www.w3.org/2000/svg"
