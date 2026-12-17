@@ -165,11 +165,10 @@
 	}
 
 	async function refresh(loadDraft = true) {
-		const owner = admin ? 'admin' : 'me';
 		const [current, credentials] = await Promise.all([
 			api<Settings>('me/model-settings'),
-			ai
-				? api<{ items: KeyStatus[] }>(`${owner}/model-connections`)
+			ai && admin
+				? api<{ items: KeyStatus[] }>('admin/model-connections')
 				: Promise.resolve({ items: [] })
 		]);
 		settings = current;
@@ -205,7 +204,7 @@
 	}
 
 	async function updateKey(id: string, action: 'save' | 'test' | 'revoke') {
-		const path = `${admin ? 'admin' : 'me'}/model-connections/${id}`;
+		const path = `admin/model-connections/${id}`;
 		if (action === 'save') {
 			await api(path, 'PUT', { key: secrets[id]?.trim() });
 			secrets = { ...secrets, [id]: '' };
@@ -248,7 +247,11 @@
 			expected_version: catalog.version,
 			connections: {
 				...catalog.connections,
-				[connectionId.trim()]: { name: connectionName.trim(), base_url: connectionUrl.trim() }
+				[connectionId.trim()]: {
+					...catalog.connections[connectionId.trim()],
+					name: connectionName.trim(),
+					base_url: connectionUrl.trim()
+				}
 			}
 		});
 		editConnection('');
@@ -277,7 +280,10 @@
 	}
 </script>
 
-<section class="flex flex-col gap-4 pr-1 pb-4">
+<section
+	class="flex h-full flex-col gap-4 overflow-y-auto overscroll-y-contain pr-2 pb-4"
+	style="scrollbar-gutter: stable;"
+>
 	<h2 class="text-base font-semibold">
 		{ai ? (admin ? 'AI 模型团队设置' : 'AI 模型设置') : admin ? 'Agent 团队设置' : 'Agent 个人设置'}
 	</h2>
@@ -412,6 +418,7 @@
 		{#if ai && !admin}
 			<PersonalModels
 				connections={sharedConnections}
+				teamModels={sharedModels.map(([, model]) => model)}
 				request={api}
 				onChange={refreshPersonalModels}
 			/>
@@ -527,9 +534,8 @@
 			</details>
 		{/if}
 
-		{#if ai}<fieldset class="grid gap-3" disabled={pending}>
-				<legend class="text-sm font-semibold mb-2">{admin ? '公司连接 Key' : '个人连接 Key'}</legend
-				>
+		{#if ai && admin}<fieldset class="grid gap-3" disabled={pending}>
+				<legend class="text-sm font-semibold mb-2">公司连接 Key</legend>
 				{#each Object.entries(sharedConnections) as [id, connection] (id)}
 					{@const key = keys.find((item) => item.connection_id === id)}
 					<div class="rounded-xl border border-gray-100 dark:border-gray-800 p-3 grid gap-2">

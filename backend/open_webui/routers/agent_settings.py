@@ -27,12 +27,15 @@ ROUTES = {
         r'agents|me/model-settings|me/model-connections|me/personal-models|admin/model-catalog|admin/model-connections|'
         rf'admin/agent-model-settings/{IDENTIFIER}'
     ),
-    'PUT': rf'me/(?:model-settings|personal-models)/{IDENTIFIER}|(?:me|admin)/model-connections/{IDENTIFIER}|admin/model-catalog',
+    'PUT': (
+        rf'me/(?:model-settings|personal-models)/{IDENTIFIER}|(?:me|admin)/model-connections/{IDENTIFIER}|'
+        rf'admin/model-catalog|me/model-connections/{IDENTIFIER}/definition'
+    ),
     'POST': (
         rf'admin/agent-model-settings/{IDENTIFIER}|(?:me|admin)/model-connections/{IDENTIFIER}/test|'
-        rf'me/personal-models(?:/{IDENTIFIER}/test)?'
+        rf'me/model-connections|me/personal-models(?:/{IDENTIFIER}/test)?'
     ),
-    'DELETE': rf'(?:me|admin)/model-connections/{IDENTIFIER}|me/personal-models/{IDENTIFIER}',
+    'DELETE': rf'(?:me|admin)/model-connections/{IDENTIFIER}|me/personal-models/{IDENTIFIER}|me/model-connections/{IDENTIFIER}/definition',
 }
 
 

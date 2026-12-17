@@ -2290,6 +2290,9 @@ def get_reasoning_format(model: dict) -> str | None:
         'reasoning_content': llama.cpp supports reasoning_content as a top-level field.
         None: skip reasoning (safe default for strict providers).
     """
+    model_id = model.get('id')
+    if model_id == 'aitc-chat' or is_personal_model(model_id):
+        return 'reasoning_content'
     provider = model.get('provider', '')
     if model.get('owned_by') == 'ollama':
         return 'thinking'
