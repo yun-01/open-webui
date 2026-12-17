@@ -28,6 +28,7 @@
 	import Personalization from './Settings/Personalization.svelte';
 	import Search from '../icons/Search.svelte';
 	import Connections from './Settings/Connections.svelte';
+	import FeishuConnection from './Settings/FeishuConnection.svelte';
 	import Integrations from './Settings/Integrations.svelte';
 	import DatabaseSettings from '../icons/DatabaseSettings.svelte';
 	import SettingsAlt from '../icons/SettingsAlt.svelte';
@@ -397,7 +398,7 @@
 	const getAvailableSettings = (personalTabs: SettingsTab[], administratorTabs: SettingsTab[]) => {
 		const personalSettings = personalTabs.filter((tab) => {
 			if (tab.id === 'connections') {
-				return $config?.features?.enable_direct_connections;
+				return $user?.role === 'admin' || $user?.role === 'user';
 			}
 
 			if (tab.id === 'tools') {
@@ -641,7 +642,7 @@
 							<span>{$i18n.t('settings.personal.shortcuts.title')}</span>
 						</button>
 					{:else if tabId === 'connections'}
-						{#if $user?.role === 'admin' || ($user?.role === 'user' && $config?.features?.enable_direct_connections)}
+						{#if $user?.role === 'admin' || $user?.role === 'user'}
 							<button
 								role="tab"
 								aria-controls="tab-connections"
@@ -851,12 +852,17 @@
 			{:else if selectedTab === 'shortcuts'}
 				<Shortcuts {saveSettings} />
 			{:else if selectedTab === 'connections'}
-				<Connections
-					saveSettings={async (updated: Record<string, any>) => {
-						await saveSettings(updated);
-						toast.success($i18n.t('Settings saved successfully!'));
-					}}
-				/>
+				<div id="tab-connections" class="grid gap-4">
+					<FeishuConnection />
+					{#if $config?.features?.enable_direct_connections}
+						<Connections
+							saveSettings={async (updated: Record<string, any>) => {
+								await saveSettings(updated);
+								toast.success($i18n.t('Settings saved successfully!'));
+							}}
+						/>
+					{/if}
+				</div>
 			{:else if selectedTab === 'tools'}
 				<Integrations
 					saveSettings={async (updated: Record<string, any>) => {

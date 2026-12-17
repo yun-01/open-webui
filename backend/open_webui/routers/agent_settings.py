@@ -22,20 +22,21 @@ BROWSER_ORIGIN = os.getenv('AITC_AGENT_SETTINGS_ORIGIN', '').rstrip('/')
 PROVIDER_KEY = os.getenv('AITC_AGENT_PROVIDER_KEY', '')
 IDENTIFIER = r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}'
 CHAT_MODEL_ID = 'aitc-chat'
+FEISHU_CONNECTION = 'me/external-connections/feishu'
 ROUTES = {
     'GET': (
         r'agents|me/model-settings|me/model-connections|me/personal-models|admin/model-catalog|admin/model-connections|'
-        rf'admin/agent-model-settings/{IDENTIFIER}'
+        rf'admin/agent-model-settings/{IDENTIFIER}|{FEISHU_CONNECTION}'
     ),
     'PUT': (
         rf'me/(?:model-settings|personal-models)/{IDENTIFIER}|(?:me|admin)/model-connections/{IDENTIFIER}|'
-        rf'admin/model-catalog|me/model-connections/{IDENTIFIER}/definition'
+        rf'admin/model-catalog|me/model-connections/{IDENTIFIER}/definition|{FEISHU_CONNECTION}/client'
     ),
     'POST': (
         rf'admin/agent-model-settings/{IDENTIFIER}|(?:me|admin)/model-connections/{IDENTIFIER}/test|'
-        rf'me/model-connections|me/personal-models(?:/{IDENTIFIER}/test)?'
+        rf'me/model-connections|me/personal-models(?:/{IDENTIFIER}/test)?|{FEISHU_CONNECTION}/(?:authorize|complete)'
     ),
-    'DELETE': rf'(?:me|admin)/model-connections/{IDENTIFIER}|me/personal-models/{IDENTIFIER}|me/model-connections/{IDENTIFIER}/definition',
+    'DELETE': rf'(?:me|admin)/model-connections/{IDENTIFIER}|me/personal-models/{IDENTIFIER}|me/model-connections/{IDENTIFIER}/definition|{FEISHU_CONNECTION}(?:/client)?',
 }
 
 

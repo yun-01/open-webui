@@ -184,7 +184,15 @@ class AuditLoggingMiddleware:
         if self._should_skip_auditing(request):
             return await self.app(scope, receive, send)
 
-        capture_body = not (request.url.path.startswith('/api/v1/auths') or request.url.path.startswith('/oauth/'))
+        # Keep sensitive operations in the audit trail without storing
+        # authentication payloads.
+        capture_body = not request.url.path.startswith(
+            (
+                '/api/v1/auths',
+                '/oauth/',
+                '/api/v1/agent-settings/me/external-connections/feishu',
+            )
+        )
         async with self._audit_context(request) as context:
 
             async def send_wrapper(message: ASGISendEvent) -> None:
@@ -300,12 +308,16 @@ class AuditLoggingMiddleware:
             request_body = redact_passwords(request_body)
             response_body = redact_passwords(response_body)
 
+            request_uri = request.url
+            if request.url.path == '/' and request.query_params.get('feishu_oauth') == '1':
+                request_uri = request.url.replace(query='')
+
             entry = AuditLogEntry(
                 id=str(uuid.uuid4()),
                 user=user,
                 audit_level=self.audit_level.value,
                 verb=request.method,
-                request_uri=str(request.url),
+                request_uri=str(request_uri),
                 response_status_code=context.metadata.get('response_status_code', None),
                 source_ip=request.client.host if request.client else None,
                 user_agent=request.headers.get('user-agent'),
