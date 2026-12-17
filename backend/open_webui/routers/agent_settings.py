@@ -23,14 +23,15 @@ PROVIDER_KEY = os.getenv('AITC_AGENT_PROVIDER_KEY', '')
 IDENTIFIER = r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}'
 CHAT_MODEL_ID = 'aitc-chat'
 FEISHU_CONNECTION = 'me/external-connections/feishu'
+PERSONAL_SKILL = rf'me/agent-skills/{IDENTIFIER}'
 ROUTES = {
     'GET': (
         r'agents|me/model-settings|me/model-connections|me/personal-models|admin/model-catalog|admin/model-connections|'
-        rf'admin/agent-model-settings/{IDENTIFIER}|{FEISHU_CONNECTION}'
+        rf'admin/agent-model-settings/{IDENTIFIER}|{FEISHU_CONNECTION}|{PERSONAL_SKILL}'
     ),
     'PUT': (
         rf'me/(?:model-settings|personal-models)/{IDENTIFIER}|(?:me|admin)/model-connections/{IDENTIFIER}|'
-        rf'admin/model-catalog|me/model-connections/{IDENTIFIER}/definition|{FEISHU_CONNECTION}/client'
+        rf'admin/model-catalog|me/model-connections/{IDENTIFIER}/definition|{FEISHU_CONNECTION}/client|{PERSONAL_SKILL}'
     ),
     'POST': (
         rf'admin/agent-model-settings/{IDENTIFIER}|(?:me|admin)/model-connections/{IDENTIFIER}/test|'

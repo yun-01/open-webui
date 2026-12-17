@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
+	import PersonalAgentSkill from './PersonalAgentSkill.svelte';
 	import PersonalModels from './PersonalModels.svelte';
 
 	export let admin = false;
@@ -39,6 +40,7 @@
 	type Target = {
 		name: string;
 		version: string;
+		supports_personal_skill?: boolean;
 		roles: Role[];
 		choices: Record<string, string>;
 		effective: Record<string, Effective>;
@@ -316,6 +318,11 @@
 						{/each}
 					</select>
 				</label>{/if}
+			{#if !admin && !ai && target?.supports_personal_skill}
+				{#key targetId}
+					<PersonalAgentSkill {targetId} request={api} />
+				{/key}
+			{/if}
 			{#if target}
 				{#each target.roles as role (role.id)}
 					{@const effective = target.effective[role.id]}
