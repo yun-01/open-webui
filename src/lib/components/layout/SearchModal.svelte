@@ -811,6 +811,7 @@
 											<ChatMenu
 												chatId={chat.id}
 												archived={chat.archived ?? false}
+												isAgentChat={Boolean(chat.agent_binding)}
 												shareHandler={() => {
 													menuChatId = chat.id;
 													showShareChatModal = true;

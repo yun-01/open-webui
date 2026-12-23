@@ -85,6 +85,10 @@
 	};
 
 	export let dragged = false;
+	export let agentMode = false;
+	export let agentLabel = '';
+	export let agentReady = true;
+	export let agentUnavailableReason = '';
 
 	let models = [];
 	export let selectedModelIdx = 0;
@@ -115,7 +119,7 @@
 </script>
 
 <div class="m-auto w-full max-w-[58rem] px-1 @2xl:px-20 translate-y-6 py-24 text-center">
-	{#if $temporaryChatEnabled}
+	{#if $temporaryChatEnabled && !agentMode}
 		<Tooltip
 			content={$i18n.t("This chat won't appear in history and your messages will not be saved.")}
 			className="w-full flex justify-center mb-0.5"
@@ -129,7 +133,28 @@
 
 	<div class="w-full text-3xl text-gray-800 dark:text-gray-100 text-center flex items-center gap-4">
 		<div class="w-full flex flex-col justify-center items-center">
-			{#if $selectedFolder}
+			{#if agentMode}
+				<div class="flex flex-col items-center gap-1.5 px-4 max-w-xl" in:fade={{ duration: 100 }}>
+					<div class="text-2xl font-medium text-gray-900 dark:text-gray-100">
+						{agentLabel || '测试用例生成'}
+					</div>
+					{#if agentUnavailableReason}
+						<div
+							class="mt-1 rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30 px-3.5 py-2 text-xs font-normal text-amber-800 dark:text-amber-200"
+						>
+							{agentUnavailableReason}
+						</div>
+					{:else if !agentReady}
+						<div class="mt-0.5 text-xs font-normal text-amber-600 dark:text-amber-400">
+							当前 Agent 尚未配置完整模型，可先点击右上角「主模型」或在「设置 → Agent 设置」中配置。
+						</div>
+					{:else}
+						<div class="mt-0.5 text-sm font-normal text-gray-500 dark:text-gray-400">
+							请输入需求说明，或附带单个需求文档（支持 .txt、.md、.markdown、.json、.docx，上限 5 MiB）。
+						</div>
+					{/if}
+				</div>
+			{:else if $selectedFolder}
 				<FolderTitle
 					folder={$selectedFolder}
 					readOnly={folderReadOnly}
@@ -241,10 +266,12 @@
 			{/if}
 
 			<div class="text-base font-normal @md:max-w-3xl w-full py-3 {atSelectedModel ? 'mt-2' : ''}">
-				{#if !($selectedFolder && folderReadOnly)}
+				{#if !($selectedFolder && folderReadOnly) && !(agentMode && agentUnavailableReason)}
 					<MessageInput
 						{callActive}
 						{callEnabled}
+						{agentMode}
+						{agentLabel}
 						bind:this={messageInput}
 						{history}
 						bind:selectedModels
@@ -266,7 +293,9 @@
 						{onToolApprovalModeChange}
 						{stopResponse}
 						{createMessagePair}
-						placeholder={$i18n.t('How can I help you today?')}
+						placeholder={agentMode
+							? '请输入需求说明，或上传单个需求文档...'
+							: $i18n.t('How can I help you today?')}
 						{onChange}
 						{onUpload}
 						{onUpdate}
@@ -286,7 +315,9 @@
 		</div>
 	</div>
 
-	{#if $selectedFolder}
+	{#if agentMode}
+		<!-- Agent draft screen hides generic prompt suggestions -->
+	{:else if $selectedFolder}
 		<div class="mx-auto px-4 md:max-w-3xl md:px-6 min-h-62" in:fade={{ duration: 200, delay: 200 }}>
 			<FolderPlaceholder folder={$selectedFolder} />
 		</div>

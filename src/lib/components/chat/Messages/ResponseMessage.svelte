@@ -162,6 +162,8 @@
 	export let rateMessage: Function;
 	export let actionMessage: Function;
 	export let deleteMessage: Function;
+	export let agentMode = false;
+	export let onAgentRetry: ((message: any) => void) | null = null;
 
 	export let submitMessage: Function;
 	export let continueResponse: Function;
@@ -1069,7 +1071,7 @@
 							{/if}
 
 							{#if message.done}
-								{#if !readOnly}
+								{#if !readOnly && !agentMode}
 									{#if $user?.role === 'user' ? ($user?.permissions?.chat?.edit ?? true) : true}
 										<Tooltip content={$i18n.t('Edit')} placement="bottom">
 											<button
@@ -1261,7 +1263,7 @@
 									</Tooltip>
 								{/if}
 
-								{#if $user && message.done && forkHandler && ($user?.role === 'admin' || ($user?.permissions?.chat?.import ?? true))}
+								{#if !agentMode && $user && message.done && forkHandler && ($user?.role === 'admin' || ($user?.permissions?.chat?.import ?? true))}
 									<Tooltip content={$i18n.t('Fork chat')} placement="bottom">
 										<button
 											aria-label={$i18n.t('Fork chat')}
@@ -1373,7 +1375,7 @@
 										</Tooltip>
 									{/if}
 
-									{#if isLastMessage && ($user?.role === 'admin' || ($user?.permissions?.chat?.continue_response ?? true))}
+									{#if !agentMode && isLastMessage && ($user?.role === 'admin' || ($user?.permissions?.chat?.continue_response ?? true))}
 										<Tooltip content={$i18n.t('Continue Response')} placement="bottom">
 											<button
 												aria-label={$i18n.t('Continue Response')}
@@ -1410,7 +1412,7 @@
 										</Tooltip>
 									{/if}
 
-									{#if $user?.role === 'admin' || ($user?.permissions?.chat?.regenerate_response ?? true)}
+									{#if !agentMode && ($user?.role === 'admin' || ($user?.permissions?.chat?.regenerate_response ?? true))}
 										{#if $settings?.regenerateMenu ?? true}
 											<button
 												type="button"
@@ -1568,7 +1570,22 @@
 										</Tooltip>
 									{/each}
 
-									{#if $user?.role === 'admin' || ($user?.permissions?.chat?.delete_message ?? true)}
+									{#if agentMode && onAgentRetry && isLastMessage && (message.error || (message.content || '').includes('待核实') || (!hasResponseContent && message.done))}
+										<Tooltip content="先查询原消息是否已受理，未受理则用原消息重试" placement="bottom">
+											<button
+												type="button"
+												id="agent-retry-message-button"
+												class="px-2 py-1 text-xs rounded-lg border border-gray-200 dark:border-gray-700 hover:bg-black/5 dark:hover:bg-white/5 transition"
+												on:click={() => {
+													onAgentRetry?.(message);
+												}}
+											>
+												核实并重试
+											</button>
+										</Tooltip>
+									{/if}
+
+									{#if !agentMode && ($user?.role === 'admin' || ($user?.permissions?.chat?.delete_message ?? true))}
 										{#if siblings.length > 1}
 											<Tooltip content={$i18n.t('Delete')} placement="bottom">
 												<button

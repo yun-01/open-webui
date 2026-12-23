@@ -11,6 +11,7 @@
 		terminalServers
 	} from '$lib/stores';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
+	import { agentCatalog, isAgentLauncherModel } from '$lib/stores/agentLauncher';
 	import { getFolders } from '$lib/apis/folders';
 	import { searchKnowledgeBases, searchKnowledgeFiles } from '$lib/apis/knowledge';
 	import { searchFiles } from '$lib/apis/terminal';
@@ -46,7 +47,7 @@
 	let knowledgeResults: any[] = [];
 
 	$: modelItems = (($models ?? []) as any[])
-		.filter((model) => !model?.info?.meta?.hidden)
+		.filter((model) => !model?.info?.meta?.hidden && !isAgentLauncherModel(model, $agentCatalog))
 		.map((model) => ({
 			...model,
 			modelName: resolveLocalizedModelName(model, $i18n.language),

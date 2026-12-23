@@ -995,6 +995,7 @@
 							updatedAt={chat.updated_at}
 							lastReadAt={chat.last_read_at}
 							active={chat.active ?? false}
+							isAgentChat={Boolean(chat.agent_binding)}
 							ownerName={chat.owner_name ?? null}
 							participants={chat.participants ?? []}
 							ownerUserId={folders[folderId]?.showOwnerInfo ||

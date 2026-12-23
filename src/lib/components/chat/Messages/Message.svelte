@@ -49,6 +49,8 @@
 	export let editCodeBlock = true;
 	export let topPadding = false;
 	export let onInsertToNote: ((content: string) => void) | null = null;
+	export let agentMode = false;
+	export let onAgentRetry: ((message: any) => void) | null = null;
 
 	// WebKit's content-visibility implementation has paint bugs that leave
 	// on-screen messages blank (#26712), so skip virtualization there
@@ -88,6 +90,7 @@
 				{compactPreview}
 				{editCodeBlock}
 				{topPadding}
+				{agentMode}
 			/>
 		{:else if (history.messages[history.messages[messageId].parentId]?.models?.length ?? 1) === 1}
 			<ResponseMessage
@@ -120,6 +123,8 @@
 				{topPadding}
 				{onInsertToNote}
 				{shareMode}
+				{agentMode}
+				{onAgentRetry}
 			/>
 		{:else}
 			{#key messageId}

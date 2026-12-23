@@ -45,6 +45,7 @@
 	export let compactPreview = false;
 	export let editCodeBlock = true;
 	export let topPadding = false;
+	export let agentMode = false;
 
 	let showDeleteConfirm = false;
 
@@ -564,7 +565,7 @@
 							</div>
 						{/if}
 					{/if}
-					{#if !compactPreview && !readOnly}
+					{#if !compactPreview && !readOnly && !agentMode}
 						<Tooltip content={$i18n.t('Edit')} placement="bottom">
 							<button
 								class="{($settings?.highContrastMode ?? false)
@@ -623,7 +624,7 @@
 					{/if}
 
 					{#if $_user?.role === 'admin' || ($_user?.permissions?.chat?.delete_message ?? false)}
-						{#if !compactPreview && !readOnly && allowDelete && (!isFirstMessage || siblings.length > 1)}
+						{#if !compactPreview && !readOnly && !agentMode && allowDelete && (!isFirstMessage || siblings.length > 1)}
 							<Tooltip content={$i18n.t('Delete')} placement="bottom">
 								<button
 									aria-label={$i18n.t('Delete')}

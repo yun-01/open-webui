@@ -44,6 +44,7 @@
 
 	export let chatId = '';
 	export let archived = false;
+	export let isAgentChat = false;
 
 	let show = false;
 	let pinned = false;
@@ -307,7 +308,7 @@
 
 	<div slot="content">
 		<DropdownMenu className="select-none min-w-[12.5rem] transition">
-			{#if $user?.role === 'admin' || ($user.permissions?.chat?.share ?? true)}
+			{#if !isAgentChat && ($user?.role === 'admin' || ($user?.permissions?.chat?.share ?? true))}
 				<button
 					draggable="false"
 					class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-900 w-full"
@@ -403,7 +404,7 @@
 				{/if}
 			</button>
 
-			{#if $user?.role === 'admin' || ($user?.permissions?.chat?.import ?? true)}
+			{#if !isAgentChat && ($user?.role === 'admin' || ($user?.permissions?.chat?.import ?? true))}
 				<button
 					draggable="false"
 					class="flex h-[1.6875rem] gap-2 items-center rounded-xl px-2 text-[0.8125rem] cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-900 w-full"

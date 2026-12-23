@@ -49,6 +49,13 @@
 		desktopEvent
 	} from '$lib/stores';
 	import { refreshChatList, refreshFolderChatLists } from '$lib/stores/chatList';
+	import {
+		agentCatalog,
+		agentCatalogLoaded,
+		getAgentBindingFromChat,
+		isAgentLauncherModel
+	} from '$lib/stores/agentLauncher';
+	import { getAgentRunByMessage } from '$lib/apis/agentLauncher';
 
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
 
@@ -245,6 +252,8 @@
 
 		if (
 			chatIdProp === '' &&
+			!isAgentMode &&
+			!$page.url.searchParams.get('agent') &&
 			$models.length > 0 &&
 			!selectedModels?.some((modelId) => modelId) &&
 			!modelSearchParam
@@ -410,10 +419,47 @@
 	let chat: any = null;
 	let tags = [];
 
+	$: draftAgentPipeId =
+		!embedded && !$chatId && !chatIdProp && $page.url.pathname === '/'
+			? ($page.url.searchParams.get('agent') ?? '').trim()
+			: '';
+	$: loadedChatAgentBinding = chat ? getAgentBindingFromChat(chat, $agentCatalog, $models) : null;
+	$: activeAgentPipeId = loadedChatAgentBinding?.pipe_id || draftAgentPipeId || '';
+	$: activeAgentCatalogEntry = activeAgentPipeId
+		? ($agentCatalog.find((entry) => entry.pipe_id === activeAgentPipeId) ?? null)
+		: null;
+	$: activeAgentBinding = loadedChatAgentBinding
+		? {
+				...loadedChatAgentBinding,
+				name: activeAgentCatalogEntry?.display_title ?? loadedChatAgentBinding.name
+			}
+		: draftAgentPipeId
+			? activeAgentCatalogEntry
+				? {
+						pipe_id: activeAgentCatalogEntry.pipe_id,
+						project_id: activeAgentCatalogEntry.project_id,
+						agent_id: activeAgentCatalogEntry.agent_id,
+						name: activeAgentCatalogEntry.display_title
+					}
+				: { pipe_id: draftAgentPipeId, name: 'Agent' }
+			: null;
+	$: isAgentMode = !embedded && activeAgentBinding !== null;
+	$: agentLabel = activeAgentCatalogEntry?.display_title ?? activeAgentBinding?.name ?? '';
+	$: agentReady = activeAgentCatalogEntry
+		? Boolean(activeAgentCatalogEntry.configuration_ready && activeAgentCatalogEntry.model_ready)
+		: true;
+	$: agentUnavailableReason =
+		isAgentMode && $agentCatalogLoaded && !activeAgentCatalogEntry
+			? $chatId
+				? '该 Agent 入口已停用或当前账号已无权使用，原会话仅供查看历史记录与成果。'
+				: '该 Agent 入口不存在、已停用或当前账号无权访问，请从左侧 Agent 菜单重新选择。'
+			: '';
+
 	// Non-owners may reply when the sharing mode allows it, but cannot save chat edits.
 	$: isShared = chat != null && chat.user_id !== $user?.id;
 	$: if (isShared && $showCallOverlay) showCallOverlay.set(false);
-	$: canClone = isShared && ($user?.role === 'admin' || ($user?.permissions?.chat?.import ?? true));
+	$: canClone =
+		!isAgentMode && isShared && ($user?.role === 'admin' || ($user?.permissions?.chat?.import ?? true));
 	let cloning = false;
 
 	const cloneSharedChat = async () => {
@@ -996,6 +1042,9 @@
 	}
 
 	const saveSessionSelectedModels = () => {
+		if (isAgentMode || selectedModels.some((id) => isAgentLauncherModel(id, $agentCatalog))) {
+			return;
+		}
 		const selectedModelsString = JSON.stringify(selectedModels);
 		if (
 			selectedModels.length === 0 ||
@@ -1889,7 +1938,7 @@
 		const selectedFolderSubscribe = selectedFolder.subscribe(async (folder) => {
 			await tick();
 			// Folder default models apply to new chats only.
-			if (!history.currentId && folder) {
+			if (!history.currentId && folder && !isAgentMode && !$page.url.searchParams.get('agent')) {
 				const folderModels = normalizeSelectedModels(folder.data?.model_ids ?? []);
 				if (!equal(selectedModels, folderModels)) {
 					selectedModels = folderModels;
@@ -2548,6 +2597,9 @@
 		bridge?.end();
 		console.log('initNewChat');
 		resetWebSearchConfirmation();
+		chat = null;
+
+		const agentParam = !embedded ? ($page.url.searchParams.get('agent') ?? '').trim() : '';
 
 		// Mark the outgoing chat as read before resetting; in-place created chats
 		// keep chatIdProp undefined, so navigateHandler never marks them read.
@@ -2555,113 +2607,124 @@
 			updateLastReadAt($chatId);
 		}
 
-		if ($user?.role !== 'admin' && $user?.permissions?.chat?.temporary_enforced) {
-			await temporaryChatEnabled.set(true);
-		}
-
-		if ($settings?.temporaryChatByDefault ?? false) {
-			if ($temporaryChatEnabled === false) {
+		if (agentParam) {
+			await temporaryChatEnabled.set(false);
+			selectedFolder.set(null);
+			atSelectedModel = undefined;
+			selectedModels = [agentParam];
+			await showControls.set(false);
+		} else {
+			if ($user?.role !== 'admin' && $user?.permissions?.chat?.temporary_enforced) {
 				await temporaryChatEnabled.set(true);
-			} else if ($temporaryChatEnabled === null) {
-				// if set to null set to false; refer to temp chat toggle click handler
+			}
+
+			if ($settings?.temporaryChatByDefault ?? false) {
+				if ($temporaryChatEnabled === false) {
+					await temporaryChatEnabled.set(true);
+				} else if ($temporaryChatEnabled === null) {
+					// if set to null set to false; refer to temp chat toggle click handler
+					await temporaryChatEnabled.set(false);
+				}
+			}
+
+			if ($page.url.searchParams.get('temporary-chat') === 'true') {
+				await temporaryChatEnabled.set(true);
+			}
+
+			if ($user?.role !== 'admin' && !$user?.permissions?.chat?.temporary) {
 				await temporaryChatEnabled.set(false);
 			}
-		}
 
-		if ($page.url.searchParams.get('temporary-chat') === 'true') {
-			await temporaryChatEnabled.set(true);
-		}
+			const availableModels = $models
+				.filter((m) => !(m?.info?.meta?.hidden ?? false) && !isAgentLauncherModel(m, $agentCatalog))
+				.map((m) => m.id);
 
-		if ($user?.role !== 'admin' && !$user?.permissions?.chat?.temporary) {
-			await temporaryChatEnabled.set(false);
-		}
+			const defaultModels = normalizeSelectedModels();
 
-		const availableModels = $models
-			.filter((m) => !(m?.info?.meta?.hidden ?? false))
-			.map((m) => m.id);
+			const openModelSelectorWithSearch = async (modelId: string) => {
+				const modelSelectorButton = document.getElementById('model-selector-model-button');
+				modelSelectorButton?.click();
 
-		const defaultModels = normalizeSelectedModels();
+				await tick();
 
-		const openModelSelectorWithSearch = async (modelId: string) => {
-			const modelSelectorButton = document.getElementById('model-selector-model-button');
-			modelSelectorButton?.click();
+				const modelSelectorInput = document.getElementById(
+					'model-search-input'
+				) as HTMLInputElement | null;
+				if (modelSelectorInput) {
+					modelSelectorInput.focus();
+					modelSelectorInput.value = modelId;
+					modelSelectorInput.dispatchEvent(new Event('input', { bubbles: true }));
+				}
+			};
 
-			await tick();
+			if ($page.url.searchParams.get('models') || $page.url.searchParams.get('model')) {
+				const urlModels = (
+					$page.url.searchParams.get('models') ||
+					$page.url.searchParams.get('model') ||
+					''
+				)?.split(',');
 
-			const modelSelectorInput = document.getElementById(
-				'model-search-input'
-			) as HTMLInputElement | null;
-			if (modelSelectorInput) {
-				modelSelectorInput.focus();
-				modelSelectorInput.value = modelId;
-				modelSelectorInput.dispatchEvent(new Event('input', { bubbles: true }));
-			}
-		};
-
-		if ($page.url.searchParams.get('models') || $page.url.searchParams.get('model')) {
-			const urlModels = (
-				$page.url.searchParams.get('models') ||
-				$page.url.searchParams.get('model') ||
-				''
-			)?.split(',');
-
-			if (urlModels.length === 1) {
-				if (!$models.find((m) => m.id === urlModels[0])) {
-					// Model not found; open model selector and prefill
-					await openModelSelectorWithSearch(urlModels[0]);
+				if (urlModels.length === 1) {
+					if (!$models.find((m) => m.id === urlModels[0])) {
+						// Model not found; open model selector and prefill
+						await openModelSelectorWithSearch(urlModels[0]);
+					} else {
+						// Model found; set it as selected
+						selectedModels = urlModels;
+					}
 				} else {
-					// Model found; set it as selected
+					// Multiple models; set as selected
 					selectedModels = urlModels;
 				}
-			} else {
-				// Multiple models; set as selected
-				selectedModels = urlModels;
-			}
 
-			// Unavailable models filtering
-			selectedModels = selectedModels.filter((modelId) =>
-				$models.map((m) => m.id).includes(modelId)
-			);
-		} else {
-			if ($selectedFolder) {
-				// Folder defaults are explicit; never inherit a previous chat's selection.
-				selectedModels = normalizeSelectedModels($selectedFolder.data?.model_ids ?? []);
+				// Unavailable models filtering
+				selectedModels = selectedModels.filter((modelId) =>
+					$models.map((m) => m.id).includes(modelId)
+				);
 			} else {
-				if (sessionStorage.selectedModels) {
-					// Set from session storage (temporary selection)
-					selectedModels = JSON.parse(sessionStorage.selectedModels);
-					sessionStorage.removeItem('selectedModels');
+				if ($selectedFolder) {
+					// Folder defaults are explicit; never inherit a previous chat's selection.
+					selectedModels = normalizeSelectedModels($selectedFolder.data?.model_ids ?? []);
 				} else {
-					if ($settings?.models) {
-						// Set from user settings
-						selectedModels = $settings?.models;
-					} else if (defaultModels && defaultModels.length > 0) {
-						// Set from default models
-						selectedModels = defaultModels;
+					if (sessionStorage.selectedModels) {
+						// Set from session storage (temporary selection)
+						selectedModels = JSON.parse(sessionStorage.selectedModels);
+						sessionStorage.removeItem('selectedModels');
+					} else {
+						if ($settings?.models) {
+							// Set from user settings
+							selectedModels = $settings?.models;
+						} else if (defaultModels && defaultModels.length > 0) {
+							// Set from default models
+							selectedModels = defaultModels;
+						}
 					}
 				}
+
+				// Unavailable & hidden models filtering
+				selectedModels = normalizeSelectedModels(selectedModels);
 			}
 
-			// Unavailable & hidden models filtering
-			selectedModels = normalizeSelectedModels(selectedModels);
-		}
+			// Ensure at least one model is selected
+			if (
+				selectedModels.length === 0 ||
+				(selectedModels.length === 1 && selectedModels[0] === '')
+			) {
+				if (availableModels.length > 0) {
+					if (defaultModels && defaultModels.length > 0) {
+						selectedModels = defaultModels.filter((modelId) => availableModels.includes(modelId));
+					}
 
-		// Ensure at least one model is selected
-		if (selectedModels.length === 0 || (selectedModels.length === 1 && selectedModels[0] === '')) {
-			if (availableModels.length > 0) {
-				if (defaultModels && defaultModels.length > 0) {
-					selectedModels = defaultModels.filter((modelId) => availableModels.includes(modelId));
+					if (
+						selectedModels.length === 0 ||
+						(selectedModels.length === 1 && selectedModels[0] === '')
+					) {
+						// Only fall back to first available model if default models didn't resolve
+						selectedModels = [availableModels?.at(0) ?? ''];
+					}
+				} else {
+					selectedModels = [''];
 				}
-
-				if (
-					selectedModels.length === 0 ||
-					(selectedModels.length === 1 && selectedModels[0] === '')
-				) {
-					// Only fall back to first available model if default models didn't resolve
-					selectedModels = [availableModels?.at(0) ?? ''];
-				}
-			} else {
-				selectedModels = [''];
 			}
 		}
 
@@ -2778,9 +2841,11 @@
 			messageInput?.setText(q);
 		}
 
-		selectedModels = selectedModels.map((modelId) =>
-			$models.map((m) => m.id).includes(modelId) ? modelId : ''
-		);
+		if (!agentParam) {
+			selectedModels = selectedModels.map((modelId) =>
+				$models.map((m) => m.id).includes(modelId) ? modelId : ''
+			);
+		}
 
 		await tick();
 		messageInput?.focus({ preventScroll: true });
@@ -2836,27 +2901,33 @@
 					messageCount: Object.keys(chatContent?.history?.messages ?? {}).length
 				});
 
-				selectedModels =
-					(chatContent?.models ?? undefined) !== undefined
-						? chatContent.models
-						: [chatContent.models ?? ''];
+				const loadedBinding = getAgentBindingFromChat(chat, $agentCatalog, $models);
+				if (loadedBinding) {
+					selectedModels = [loadedBinding.pipe_id];
+					atSelectedModel = undefined;
+				} else {
+					selectedModels =
+						(chatContent?.models ?? undefined) !== undefined
+							? chatContent.models
+							: [chatContent.models ?? ''];
 
-				// An empty model list is not evidence that the chat's models are gone.
-				if ($models.length > 0) {
-					selectedModels = selectedModels.filter((modelId) =>
-						$models.map((m) => m.id).includes(modelId)
-					);
-				}
+					// An empty model list is not evidence that the chat's models are gone.
+					if ($models.length > 0) {
+						selectedModels = selectedModels.filter((modelId) =>
+							$models.map((m) => m.id).includes(modelId)
+						);
+					}
 
-				if (!($user?.role === 'admin' || ($user?.permissions?.chat?.multiple_models ?? true))) {
-					selectedModels = selectedModels.length > 0 ? [selectedModels[0]] : [''];
-				}
-				if (
-					selectedModels.length === 0 ||
-					(selectedModels.length === 1 && selectedModels[0] === '')
-				) {
-					selectedModels = normalizeSelectedModels(selectedModels);
-					noteChatDebug('normalized empty selected models after load', { selectedModels });
+					if (!($user?.role === 'admin' || ($user?.permissions?.chat?.multiple_models ?? true))) {
+						selectedModels = selectedModels.length > 0 ? [selectedModels[0]] : [''];
+					}
+					if (
+						selectedModels.length === 0 ||
+						(selectedModels.length === 1 && selectedModels[0] === '')
+					) {
+						selectedModels = normalizeSelectedModels(selectedModels);
+						noteChatDebug('normalized empty selected models after load', { selectedModels });
+					}
 				}
 
 				oldSelectedModelIds = structuredClone(selectedModels);
@@ -3184,7 +3255,7 @@
 	};
 
 	const createMessagePair = async (userPrompt) => {
-		if (isShared) return;
+		if (isShared || isAgentMode) return;
 		messageInput?.setText('');
 		if (selectedModels.length === 0) {
 			toast.error($i18n.t('Model not selected'));
@@ -3480,17 +3551,19 @@
 	) => {
 		const _files = structuredClone(inputFiles);
 
-		chatFiles.push(
-			..._files.filter(
-				(item) =>
-					['doc', 'text', 'note', 'chat', 'folder', 'collection'].includes(item.type) ||
-					(item.type === 'file' && !isRasterImageContentType(item?.content_type))
-			)
-		);
-		chatFiles = chatFiles.filter(
-			// Remove duplicates
-			(item, index, array) => array.findIndex((i) => equal(i, item)) === index
-		);
+		if (!isAgentMode) {
+			chatFiles.push(
+				..._files.filter(
+					(item) =>
+						['doc', 'text', 'note', 'chat', 'folder', 'collection'].includes(item.type) ||
+						(item.type === 'file' && !isRasterImageContentType(item?.content_type))
+				)
+			);
+			chatFiles = chatFiles.filter(
+				// Remove duplicates
+				(item, index, array) => array.findIndex((i) => equal(i, item)) === index
+			);
+		}
 
 		// Create user message
 		let userMessageId = bridgeRequest?.userMessageId ?? uuidv4();
@@ -3530,6 +3603,10 @@
 	};
 
 	const handleManualCompact = async () => {
+		if (isAgentMode) {
+			toast.warning('Agent 会话不支持压缩上下文');
+			return;
+		}
 		if (!contextCompactionEnabled) {
 			toast.message($i18n.t('Context compaction is disabled'));
 			return;
@@ -3586,6 +3663,12 @@
 	};
 
 	const handleModelCommand = (modelId = '') => {
+		if (isAgentMode) {
+			toast.warning('Agent 会话已固定绑定入口，不能切换模型');
+			clearCommandInput();
+			messageInput?.focus({ preventScroll: true });
+			return;
+		}
 		if (!modelId) {
 			const currentModels = (atSelectedModel?.id ? [atSelectedModel.id] : selectedModels).filter(
 				Boolean
@@ -3620,6 +3703,10 @@
 	};
 
 	const handleForkChat = async (messageId: string | null = null) => {
+		if (isAgentMode) {
+			toast.warning('Agent 会话不支持分叉');
+			return;
+		}
 		if (!$chatId || !history?.currentId) {
 			toast.message($i18n.t('No chat to fork'));
 			return;
@@ -3680,12 +3767,25 @@
 		if (bridgeRequest && (selectedModelIds.length !== 1 || !bridgeRequest.modelId))
 			return { status: 'rejected' };
 
-		const _selectedModels = selectedModels.map((modelId) =>
-			$models.map((m) => m.id).includes(modelId) ? modelId : ''
-		);
+		if (isAgentMode && activeAgentBinding) {
+			if (agentUnavailableReason) {
+				toast.error(agentUnavailableReason);
+				return { status: 'rejected' };
+			}
+			atSelectedModel = undefined;
+			selectedModels = [activeAgentBinding.pipe_id];
+			if (!$models.some((m) => m.id === activeAgentBinding.pipe_id)) {
+				toast.error('当前 Agent 入口不可用，请刷新页面或联系管理员');
+				return { status: 'rejected' };
+			}
+		} else {
+			const _selectedModels = selectedModels.map((modelId) =>
+				$models.map((m) => m.id).includes(modelId) ? modelId : ''
+			);
 
-		if (!equal(selectedModels, _selectedModels)) {
-			selectedModels = _selectedModels;
+			if (!equal(selectedModels, _selectedModels)) {
+				selectedModels = _selectedModels;
+			}
 		}
 
 		if (String(userPrompt).trim() === '/compact') {
@@ -3711,7 +3811,7 @@
 			return { status: 'rejected' };
 		}
 
-		if (pendingOAuthTools.length > 0) {
+		if (!isAgentMode && pendingOAuthTools.length > 0) {
 			toast.warning($i18n.t('Please connect all required integrations before sending a message'));
 			return { status: 'rejected' };
 		}
@@ -3723,18 +3823,25 @@
 			toast.error($i18n.t('Model not selected'));
 			return { status: 'rejected' };
 		}
-		const form = getChatVariablesForm(selectedModelIds, chatVariables, $models);
-		if (form.conflicts.length > 0) {
-			showChatVariablesModal = true;
-			toast.error($i18n.t('Chat Variables have conflicting model definitions'));
-			return { status: 'rejected' };
-		}
-		if (form.missing || form.empty) {
-			showChatVariablesModal = true;
-			return { status: 'deferred' };
+		if (!isAgentMode) {
+			const form = getChatVariablesForm(selectedModelIds, chatVariables, $models);
+			if (form.conflicts.length > 0) {
+				showChatVariablesModal = true;
+				toast.error($i18n.t('Chat Variables have conflicting model definitions'));
+				return { status: 'rejected' };
+			}
+			if (form.missing || form.empty) {
+				showChatVariablesModal = true;
+				return { status: 'deferred' };
+			}
 		}
 
-		if (
+		if (isAgentMode) {
+			if (files.length > 1) {
+				toast.error('每次任务最多只能附带一个需求文件，请先移除多余附件');
+				return { status: 'rejected' };
+			}
+		} else if (
 			($config?.file?.max_count ?? null) !== null &&
 			files.length + chatFiles.length > $config?.file?.max_count
 		) {
@@ -3747,6 +3854,7 @@
 		}
 
 		if (
+			!isAgentMode &&
 			$config?.features?.enable_web_search_confirmation &&
 			webSearchActive &&
 			!webSearchConfirmed
@@ -3801,6 +3909,45 @@
 				await stopResponse();
 				await tick();
 			}
+		}
+
+		// Agent drafts create their bound official chat first so the server writes the title and agent_binding.
+		if (isAgentMode && !$chatId && activeAgentBinding) {
+			const createdChat = await createNewChat(
+				localStorage.token,
+				{
+					models: [activeAgentBinding.pipe_id],
+					history: { messages: {}, currentId: null },
+					messages: [],
+					params: {},
+					files: [],
+					tags: [],
+					timestamp: Date.now()
+				},
+				null
+			).catch((error) => {
+				const errMsg =
+					typeof error === 'string'
+						? error
+						: (error?.detail ?? error?.message ?? '创建 Agent 会话失败');
+				toast.error(errMsg);
+				return null;
+			});
+
+			if (!createdChat?.id) {
+				return { status: 'rejected' };
+			}
+
+			chat = createdChat;
+			await chatId.set(createdChat.id);
+			await chatTitle.set(
+				createdChat.title ?? createdChat?.chat?.title ?? activeAgentBinding.name ?? 'Agent'
+			);
+			if (!embedded) {
+				window.history.replaceState(window.history.state, '', `/c/${createdChat.id}`);
+				await refreshChatList(localStorage.token);
+			}
+			await tick();
 		}
 
 		// Clear input and submit
@@ -4037,36 +4184,43 @@
 		{
 			messageIdsList,
 			regenerationPrompt,
-			continueResponse = false
+			continueResponse = false,
+			agentRetry = false
 		}: {
 			messageIdsList?: Array<{ model_id: string; message_id: string }>;
 			regenerationPrompt?: string | null;
 			continueResponse?: boolean;
+			agentRetry?: boolean;
 		} = {}
 	) => {
 		const responseMessage = _history.messages[responseMessageId];
 		const userMessage = _history.messages[responseMessage.parentId];
 
-		const chatMessageFiles = _messages
-			.filter((message) => message.files)
-			.flatMap((message) => message.files);
+		let files = [];
+		if (isAgentMode) {
+			files = structuredClone(userMessage?.files ?? []);
+		} else {
+			const chatMessageFiles = _messages
+				.filter((message) => message.files)
+				.flatMap((message) => message.files);
 
-		// Filter chatFiles to only include files that are in the chatMessageFiles
-		chatFiles = chatFiles.filter((item) => {
-			const fileExists = chatMessageFiles.some((messageFile) => messageFile.id === item.id);
-			return fileExists;
-		});
+			// Filter chatFiles to only include files that are in the chatMessageFiles
+			chatFiles = chatFiles.filter((item) => {
+				const fileExists = chatMessageFiles.some((messageFile) => messageFile.id === item.id);
+				return fileExists;
+			});
 
-		let files = structuredClone(chatFiles);
-		files.push(
-			...(userMessage?.files ?? []).filter(
-				(item) =>
-					['doc', 'text', 'note', 'chat', 'collection', 'folder'].includes(item.type) ||
-					(item.type === 'file' && !isRasterImageContentType(item?.content_type))
-			)
-		);
-		// Remove duplicates
-		files = files.filter((item, index, array) => array.findIndex((i) => equal(i, item)) === index);
+			files = structuredClone(chatFiles);
+			files.push(
+				...(userMessage?.files ?? []).filter(
+					(item) =>
+						['doc', 'text', 'note', 'chat', 'collection', 'folder'].includes(item.type) ||
+						(item.type === 'file' && !isRasterImageContentType(item?.content_type))
+				)
+			);
+			// Remove duplicates
+			files = files.filter((item, index, array) => array.findIndex((i) => equal(i, item)) === index);
+		}
 
 		scrollToBottom();
 		eventTarget.dispatchEvent(
@@ -4183,81 +4337,99 @@
 		const useChatVariablesFallback =
 			!_chatId || $temporaryChatEnabled || isTemporaryChatId(_chatId);
 
+		const completionBody = isAgentMode
+			? {
+					stream: stream,
+					model: model.id,
+					params: {},
+					files: (files?.length ?? 0) > 0 ? files : undefined,
+					features: {},
+					model_item: $models.find((m) => m.id === model.id),
+					session_id: $socket?.id,
+					chat_id: _chatId || undefined,
+					id: responseMessageId,
+					...(messageIdsList ? { message_ids: messageIdsList } : {}),
+					parent_id: userMessage?.parentId ?? null,
+					user_message: userMessage,
+					...(agentRetry ? { assistant_message_id: responseMessageId, agent_retry: true } : {})
+				}
+			: {
+					stream: stream,
+					model: model.id,
+					...(messages.length > 0 ? { messages } : {}),
+					params: {
+						...$settings?.params,
+						...Object.fromEntries(Object.entries(params).filter(([, value]) => value !== null)),
+						model_controls: $settings?.params?.model_controls ?? {},
+						stop: getStopTokens()
+					},
+
+					files: (files?.length ?? 0) > 0 ? files : undefined,
+
+					filter_ids:
+						$config?.features?.enable_functions && selectedFilterIds.length > 0
+							? selectedFilterIds
+							: undefined,
+					tool_ids: toolIds.filter((id) =>
+						id.startsWith('server:')
+							? $config?.features?.enable_tool_servers
+							: $config?.features?.enable_tools
+					),
+					skill_ids: skillIds.length > 0 ? skillIds : undefined,
+					terminal_id: terminalEnabled && $selectedTerminalId ? $selectedTerminalId : undefined,
+					tool_servers: $config?.features?.enable_tool_servers
+						? [
+								...($toolServers ?? []).filter(
+									(server, idx) => toolServerIds.includes(idx) || toolServerIds.includes(server?.id)
+								),
+								// Direct terminal servers — always included when enabled (not routed through selectedToolIds)
+								...(terminalEnabled
+									? ($terminalServers ?? [])
+											.filter((server) => !server.id)
+											.map((server) => ({ ...server, is_terminal: true }))
+									: [])
+							]
+						: [],
+					features: getFeatures(),
+					variables: {
+						...getPromptVariables(
+							$user?.name,
+							$settings?.userLocation ? userLocation : undefined,
+							$user?.email
+						)
+					},
+					...(useChatVariablesFallback ? { chat_variables: chatVariables } : {}),
+					model_item: $models.find((m) => m.id === model.id),
+
+					session_id: $socket?.id,
+					chat_id: _chatId || undefined,
+					folder_id: $selectedFolder?.id ?? undefined,
+
+					id: responseMessageId,
+					...(messageIdsList ? { message_ids: messageIdsList } : {}),
+					parent_id: userMessage?.parentId ?? null,
+					user_message: userMessage,
+					...(regenerationPrompt ? { regeneration_prompt: regenerationPrompt } : {}),
+					...(continueResponse ? { assistant_message_id: responseMessageId } : {}),
+
+					background_tasks: {
+						...(!$temporaryChatEnabled &&
+						(!_chatId ||
+							(embedded &&
+								(userMessage?.parentId ?? null) === null &&
+								createMessagesList(_history, responseMessageId).length === 2))
+							? {
+									title_generation: $settings?.title?.auto ?? true,
+									tags_generation: $settings?.autoTags ?? true
+								}
+							: {}),
+						follow_up_generation: $settings?.autoFollowUps ?? true
+					}
+				};
+
 		const res = await generateOpenAIChatCompletion(
 			localStorage.token,
-			{
-				stream: stream,
-				model: model.id,
-				...(messages.length > 0 ? { messages } : {}),
-				params: {
-					...$settings?.params,
-					...Object.fromEntries(Object.entries(params).filter(([, value]) => value !== null)),
-					model_controls: $settings?.params?.model_controls ?? {},
-					stop: getStopTokens()
-				},
-
-				files: (files?.length ?? 0) > 0 ? files : undefined,
-
-				filter_ids:
-					$config?.features?.enable_functions && selectedFilterIds.length > 0
-						? selectedFilterIds
-						: undefined,
-				tool_ids: toolIds.filter((id) =>
-					id.startsWith('server:')
-						? $config?.features?.enable_tool_servers
-						: $config?.features?.enable_tools
-				),
-				skill_ids: skillIds.length > 0 ? skillIds : undefined,
-				terminal_id: terminalEnabled && $selectedTerminalId ? $selectedTerminalId : undefined,
-				tool_servers: $config?.features?.enable_tool_servers
-					? [
-							...($toolServers ?? []).filter(
-								(server, idx) => toolServerIds.includes(idx) || toolServerIds.includes(server?.id)
-							),
-							// Direct terminal servers — always included when enabled (not routed through selectedToolIds)
-							...(terminalEnabled
-								? ($terminalServers ?? [])
-										.filter((server) => !server.id)
-										.map((server) => ({ ...server, is_terminal: true }))
-								: [])
-						]
-					: [],
-				features: getFeatures(),
-				variables: {
-					...getPromptVariables(
-						$user?.name,
-						$settings?.userLocation ? userLocation : undefined,
-						$user?.email
-					)
-				},
-				...(useChatVariablesFallback ? { chat_variables: chatVariables } : {}),
-				model_item: $models.find((m) => m.id === model.id),
-
-				session_id: $socket?.id,
-				chat_id: _chatId || undefined,
-				folder_id: $selectedFolder?.id ?? undefined,
-
-				id: responseMessageId,
-				...(messageIdsList ? { message_ids: messageIdsList } : {}),
-				parent_id: userMessage?.parentId ?? null,
-				user_message: userMessage,
-				...(regenerationPrompt ? { regeneration_prompt: regenerationPrompt } : {}),
-				...(continueResponse ? { assistant_message_id: responseMessageId } : {}),
-
-				background_tasks: {
-					...(!$temporaryChatEnabled &&
-					(!_chatId ||
-						(embedded &&
-							(userMessage?.parentId ?? null) === null &&
-							createMessagesList(_history, responseMessageId).length === 2))
-						? {
-								title_generation: $settings?.title?.auto ?? true,
-								tags_generation: $settings?.autoTags ?? true
-							}
-						: {}),
-					follow_up_generation: $settings?.autoFollowUps ?? true
-				}
-			},
+			completionBody,
 			`${WEBUI_BASE_URL}/api`
 		).catch(async (error) => {
 			console.log(error);
@@ -4437,6 +4609,10 @@
 	};
 
 	const regenerateResponse = async (message, suggestionPrompt = null) => {
+		if (isAgentMode) {
+			toast.warning('Agent 会话不支持重新生成，请在原任务卡操作');
+			return;
+		}
 		console.log('regenerateResponse');
 
 		if (history.currentId) {
@@ -4470,6 +4646,10 @@
 	};
 
 	const continueResponse = async () => {
+		if (isAgentMode) {
+			toast.warning('Agent 会话不支持续写回复');
+			return;
+		}
 		console.log('continueResponse');
 		const _chatId = JSON.parse(JSON.stringify($chatId));
 
@@ -4492,6 +4672,85 @@
 					{ continueResponse: true }
 				);
 			}
+		}
+	};
+
+	const agentRetryHandler = async (assistantMessage: any) => {
+		if (!isAgentMode || !assistantMessage?.id || !$chatId) return;
+		if (agentUnavailableReason) {
+			toast.error(agentUnavailableReason);
+			return;
+		}
+
+		const toastId = toast.loading('正在核实原任务状态...');
+		try {
+			const existingRun = await getAgentRunByMessage(
+				localStorage.token,
+				$chatId,
+				assistantMessage.id
+			);
+			const modelId = assistantMessage.model || activeAgentBinding?.pipe_id;
+			const boundModel = $models.find((m) => m.id === modelId);
+
+			if (existingRun) {
+				toast.message('原任务已受理，正在恢复状态与成果...', { id: toastId });
+				const boundActions = (boundModel as { actions?: Array<{ id?: string }> } | undefined)
+					?.actions;
+				const refreshActionId =
+					boundActions?.find(
+						(a) => a?.id === 'ai_platform_actions.refresh' || a?.id?.endsWith('.refresh')
+					)?.id ?? 'ai_platform_actions.refresh';
+				if (history.messages[assistantMessage.id]) {
+					delete history.messages[assistantMessage.id].error;
+					history = history;
+				}
+				await chatActionHandler($chatId, refreshActionId, modelId, assistantMessage.id);
+				return;
+			}
+
+			toast.dismiss(toastId);
+			if (!boundModel) {
+				toast.error('当前 Agent 入口不可用，请刷新页面或联系管理员');
+				return;
+			}
+
+			const targetMsg = history.messages[assistantMessage.id];
+			if (!targetMsg) {
+				toast.error('未找到原消息，请发送新消息重新发起任务');
+				return;
+			}
+
+			delete targetMsg.error;
+			targetMsg.content = '';
+			targetMsg.done = false;
+			history.messages[assistantMessage.id] = targetMsg;
+			history = history;
+			await tick();
+
+			const chatEventEmitter = await getChatEventEmitter(boundModel.id, $chatId);
+			try {
+				await sendMessageSocket(
+					boundModel,
+					createMessagesList(history, assistantMessage.id),
+					structuredClone(history),
+					assistantMessage.id,
+					$chatId,
+					{
+						messageIdsList: [{ model_id: boundModel.id, message_id: assistantMessage.id }],
+						agentRetry: true
+					}
+				);
+			} finally {
+				if (chatEventEmitter) clearInterval(chatEventEmitter);
+			}
+		} catch (error: any) {
+			const msg =
+				error instanceof Error
+					? error.message
+					: typeof error === 'string'
+						? error
+						: '暂时无法核实原任务状态，请稍后重试';
+			toast.error(msg, { id: toastId });
 		}
 	};
 
@@ -4986,9 +5245,11 @@
 						<Navbar
 							bind:this={navbarElement}
 							readOnly={isShared}
+							agentBinding={activeAgentBinding}
 							chat={{
 								id: $chatId,
 								archived: chat?.archived ?? false,
+								agent_binding: activeAgentBinding,
 								chat: {
 									title: $chatTitle,
 									models: selectedModels,
@@ -5047,7 +5308,7 @@
 						/>
 					{/if}
 					<div id="chat-pane" class="flex flex-col flex-auto z-10 w-full @container overflow-auto">
-						{#if ($settings?.landingPageMode === 'chat' && !$selectedFolder) || createMessagesList(history, history.currentId).length > 0}
+						{#if (!isAgentMode && $settings?.landingPageMode === 'chat' && !$selectedFolder) || createMessagesList(history, history.currentId).length > 0}
 							<div
 								class=" pb-2.5 flex flex-col justify-between w-full flex-auto overflow-auto h-0 max-w-full z-10 scrollbar-hidden"
 								id="messages-container"
@@ -5090,6 +5351,8 @@
 										bottomPadding={files.length > 0}
 										{onSelect}
 										{onInsertToNote}
+										agentMode={isAgentMode}
+										onAgentRetry={agentRetryHandler}
 									/>
 								</div>
 							</div>
@@ -5108,6 +5371,14 @@
 										</button>
 									</div>
 								{/if}
+							{:else if isAgentMode && agentUnavailableReason}
+								<div class="pb-4 px-4 z-10 flex justify-center">
+									<div
+										class="max-w-3xl w-full rounded-2xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/80 dark:bg-amber-950/30 px-4 py-3 text-center text-xs text-amber-800 dark:text-amber-200"
+									>
+										{agentUnavailableReason}
+									</div>
+								</div>
 							{:else}
 								<div
 									id={embedded ? messageInputDropzoneId : undefined}
@@ -5118,6 +5389,8 @@
 										on:typing={(event) => emitTyping(event.detail)}
 										callActive={!!(bridge?.connected || bridge?.connecting)}
 										callEnabled={!isShared}
+										agentMode={isAgentMode}
+										{agentLabel}
 										bind:this={messageInput}
 										{history}
 										{taskIds}
@@ -5277,6 +5550,10 @@
 								<Placeholder
 									callActive={!!(bridge?.connected || bridge?.connecting)}
 									callEnabled={!isShared}
+									agentMode={isAgentMode}
+									{agentLabel}
+									{agentReady}
+									{agentUnavailableReason}
 									bind:selectedModelIdx
 									{history}
 									bind:selectedModels

@@ -8,6 +8,8 @@
 
 	import { getBackendConfig, getModels, getToolServersData, getVersionUpdates } from '$lib/apis';
 	import { getTools } from '$lib/apis/tools';
+	import { getAgentCatalog } from '$lib/apis/agentLauncher';
+	import { agentCatalog, agentCatalogLoaded } from '$lib/stores/agentLauncher';
 	import { getSkills } from '$lib/apis/skills';
 	import { getSessionUser } from '$lib/apis/auths';
 	import { getBanners } from '$lib/apis/configs';
@@ -265,6 +267,16 @@
 			await Promise.all([
 				setBanners().catch((e) => console.error('Failed to load banners:', e)),
 				setTools().catch((e) => console.error('Failed to load tools:', e)),
+				getAgentCatalog(localStorage.token)
+					.then((items) => {
+						agentCatalog.set(items);
+						agentCatalogLoaded.set(true);
+					})
+					.catch((e) => {
+						console.error('Failed to load agent catalog:', e);
+						agentCatalog.set([]);
+						agentCatalogLoaded.set(true);
+					}),
 				setUserSettings(async () => {
 					await setModels().catch((e) => console.error('Failed to load models:', e));
 				})

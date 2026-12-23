@@ -20,6 +20,7 @@
 	import { goto } from '$app/navigation';
 
 	import ShareChatModal from '../chat/ShareChatModal.svelte';
+	import AgentMainModelPanel from '../chat/AgentMainModelPanel.svelte';
 	import Tooltip from '../common/Tooltip.svelte';
 	import Menu from '$lib/components/layout/Navbar/Menu.svelte';
 	import AdjustmentsHorizontal from '../icons/AdjustmentsHorizontal.svelte';
@@ -42,6 +43,12 @@
 	export let initNewChat: Function;
 	export let readOnly: boolean = false;
 	export let shareEnabled: boolean = false;
+	export let agentBinding: {
+		pipe_id: string;
+		project_id?: string;
+		agent_id?: string;
+		name?: string;
+	} | null = null;
 	export let scrollTop = 0;
 	export let scrollToTop: (() => void) | null = null;
 
@@ -128,6 +135,7 @@
 									{chat}
 									{shareEnabled}
 									{readOnly}
+									isAgentChat={Boolean(agentBinding)}
 									{scrollToTop}
 									shareHandler={() => {
 										showShareChatModal = !showShareChatModal;
@@ -175,9 +183,15 @@
 				</div>
 
 				<div class="lg:mr-1 flex flex-none items-center gap-2 self-center">
+					{#if agentBinding}
+						<AgentMainModelPanel
+							agentId={agentBinding.agent_id ?? ''}
+							agentName={agentBinding.name ?? '测试用例生成'}
+						/>
+					{/if}
 					<!-- <div class="md:hidden flex self-center w-[0.0625rem] h-5 mx-2 bg-gray-300 dark:bg-stone-700" /> -->
 
-					{#if $user?.role === 'user' ? ($user?.permissions?.chat?.temporary ?? true) && !($user?.permissions?.chat?.temporary_enforced ?? false) : true}
+					{#if !agentBinding && ($user?.role === 'user' ? ($user?.permissions?.chat?.temporary ?? true) && !($user?.permissions?.chat?.temporary_enforced ?? false) : true)}
 						{#if !chat?.id}
 							<Tooltip content={$i18n.t(`Temporary Chat`)}>
 								<button
@@ -243,7 +257,7 @@
 						</Tooltip>
 					{/if}
 
-					{#if $user?.role === 'admin' || ($user?.permissions.chat?.controls ?? true)}
+					{#if !agentBinding && ($user?.role === 'admin' || ($user?.permissions.chat?.controls ?? true))}
 						<Tooltip content={$i18n.t('Controls')}>
 							<button
 								class="flex size-6 cursor-pointer items-center justify-center rounded-lg text-gray-500 transition hover:bg-gray-50/40 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-gray-800/40 dark:hover:text-gray-200"

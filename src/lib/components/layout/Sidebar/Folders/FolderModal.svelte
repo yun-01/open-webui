@@ -11,6 +11,7 @@
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
 	import { user, config, models } from '$lib/stores';
+	import { agentCatalog, isAgentLauncherModel } from '$lib/stores/agentLauncher';
 	import ModelSelector from '$lib/components/chat/ModelSelector/Selector.svelte';
 
 	import Textarea from '$lib/components/common/Textarea.svelte';
@@ -232,11 +233,13 @@
 								<ModelSelector
 									id="folder-default"
 									placeholder={$i18n.t('Use default')}
-									items={$models.map((model) => ({
-										value: model.id,
-										label: model.name,
-										model
-									}))}
+									items={$models
+										.filter((model) => !isAgentLauncherModel(model, $agentCatalog))
+										.map((model) => ({
+											value: model.id,
+											label: model.name,
+											model
+										}))}
 									triggerClassName="text-xs"
 									placement="auto"
 									align="end"

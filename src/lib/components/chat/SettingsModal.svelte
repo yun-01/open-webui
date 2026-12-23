@@ -920,9 +920,9 @@
 			{:else if selectedTab === 'admin:ai-models'}
 				<AgentSettings admin ai />
 			{:else if selectedTab === 'agent'}
-				<AgentSettings />
+				<AgentSettings bind:tabState />
 			{:else if selectedTab === 'admin:agent'}
-				<AgentSettings admin />
+				<AgentSettings admin bind:tabState />
 			{:else if selectedTab === 'admin:subagents'}
 				<AdminSubagents />
 			{:else if selectedTab === 'admin:evaluations'}

@@ -72,6 +72,7 @@
 	export let updatedAt: number | null = null;
 	export let lastReadAt: number | null = null;
 	export let active = false;
+	export let isAgentChat = false;
 
 	export let selected = false;
 	export let shiftKey = false;
@@ -757,6 +758,7 @@
 				<div class="flex self-center z-10 items-end">
 					<ChatMenu
 						chatId={id}
+						{isAgentChat}
 						cloneChatHandler={() => {
 							cloneChatHandler(id);
 						}}

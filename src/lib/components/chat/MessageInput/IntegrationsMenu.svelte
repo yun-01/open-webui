@@ -18,6 +18,7 @@
 	} from '$lib/stores';
 
 	import { deleteOAuthSession } from '$lib/apis/auths';
+	import { LEGACY_DIRECT_SCOPE_TOOL_ID } from '$lib/stores/agentLauncher';
 	import { getTools } from '$lib/apis/tools';
 	import { getSkills } from '$lib/apis/skills';
 	import {
@@ -129,10 +130,11 @@
 		const items = (toolItems ?? [])
 			.filter(
 				(tool) =>
-					!q ||
-					`${tool.name} ${resolveLocalizedResource(tool, $i18n.language)} ${resolveLocalizedResource(tool, $i18n.language, 'description')}`
-						.toLowerCase()
-						.includes(q)
+					tool.id !== LEGACY_DIRECT_SCOPE_TOOL_ID &&
+					(!q ||
+						`${tool.name} ${resolveLocalizedResource(tool, $i18n.language)} ${resolveLocalizedResource(tool, $i18n.language, 'description')}`
+							.toLowerCase()
+							.includes(q))
 			)
 			.reduce<Record<string, IntegrationItem>>((a, tool) => {
 				a[tool.id] = {

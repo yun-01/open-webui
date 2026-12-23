@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { models, pinnedModels, settings, user } from '$lib/stores';
+	import { agentCatalog, isAgentLauncherModel } from '$lib/stores/agentLauncher';
 	import { getContext } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import Selector from './ModelSelector/Selector.svelte';
@@ -45,9 +46,11 @@
 		await updateUserSettings(localStorage.token, { ui: { pinnedModels: $settings.pinnedModels } });
 	};
 
-	$: if (selectedModels.length > 0 && $models.length > 0) {
+	$: selectableModels = $models.filter((model) => !isAgentLauncherModel(model, $agentCatalog));
+
+	$: if (!disabled && selectedModels.length > 0 && $models.length > 0) {
 		const _selectedModels = selectedModels.map((model) =>
-			$models.map((m) => m.id).includes(model) ? model : ''
+			selectableModels.map((m) => m.id).includes(model) ? model : ''
 		);
 
 		if (!equal(_selectedModels, selectedModels)) {
@@ -68,7 +71,7 @@
 					bind:this={selector}
 					id="model"
 					placeholder={$i18n.t('Select a model')}
-					items={$models.map((model) => ({
+					items={selectableModels.map((model) => ({
 						value: model.id,
 						label: resolveLocalizedModelName(model, $i18n.language),
 						model: model

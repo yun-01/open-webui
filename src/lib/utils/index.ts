@@ -35,10 +35,12 @@ import { decode } from 'html-entities';
 //////////////////////////
 
 export const resolveDefaultModelIds = (
-	models: { id: string; info?: { meta?: { hidden?: boolean } } }[],
+	models: { id: string; agent_launcher?: boolean; info?: { meta?: { hidden?: boolean } } }[],
 	...preferences: (string[] | null | undefined)[]
 ): string[] => {
-	const available = models.filter((model) => !model.info?.meta?.hidden).map((model) => model.id);
+	const available = models
+		.filter((model) => !model.info?.meta?.hidden && !model.agent_launcher)
+		.map((model) => model.id);
 	for (const preference of preferences) {
 		const selected = [...new Set(preference ?? [])].filter((id) => available.includes(id));
 		if (selected.length) return selected;

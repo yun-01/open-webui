@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
-	import PersonalAgentSkill from './PersonalAgentSkill.svelte';
 	import PersonalModels from './PersonalModels.svelte';
 
 	export let admin = false;
 	export let ai = false;
+	export let tabState: Record<string, unknown> | null = null;
 	export let onModelsChanged: () => Promise<void> = async () => {};
 
 	type Role = {
@@ -40,7 +40,6 @@
 	type Target = {
 		name: string;
 		version: string;
-		supports_personal_skill?: boolean;
 		roles: Role[];
 		choices: Record<string, string>;
 		effective: Record<string, Effective>;
@@ -176,7 +175,13 @@
 		settings = current;
 		catalog = admin ? await api<Catalog>('admin/model-catalog') : current.catalog;
 		keys = credentials.items;
-		if (!current.targets[targetId] || (targetId === 'chat') !== ai)
+		const requestedTarget =
+			typeof tabState?.targetId === 'string' && current.targets[tabState.targetId]
+				? tabState.targetId
+				: '';
+		if (requestedTarget && (requestedTarget === 'chat') === ai) {
+			targetId = requestedTarget;
+		} else if (!current.targets[targetId] || (targetId === 'chat') !== ai)
 			targetId = Object.keys(current.targets).find((id) => (id === 'chat') === ai) ?? '';
 		if (loadDraft) await loadChoices();
 	}
@@ -318,11 +323,6 @@
 						{/each}
 					</select>
 				</label>{/if}
-			{#if !admin && !ai && target?.supports_personal_skill}
-				{#key targetId}
-					<PersonalAgentSkill {targetId} request={api} />
-				{/key}
-			{/if}
 			{#if target}
 				{#each target.roles as role (role.id)}
 					{@const effective = target.effective[role.id]}

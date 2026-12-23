@@ -57,6 +57,8 @@
 
 	export let onSelect = (e) => {};
 	export let onInsertToNote: ((content: string) => void) | null = null;
+	export let agentMode = false;
+	export let onAgentRetry: ((message: any) => void) | null = null;
 
 	export let messagesCount: number | null = 8;
 	let messagesLoading = false;
@@ -321,6 +323,10 @@
 	};
 
 	const editMessage = async (messageId, { content, files, output = undefined }, submit = true) => {
+		if (agentMode) {
+			toast.error('Agent 会话不支持编辑或重发已提交的消息');
+			return;
+		}
 		if ((selectedModels ?? []).filter((id) => id).length === 0) {
 			toast.error($i18n.t('Model not selected'));
 			return;
@@ -537,6 +543,8 @@
 								{topPadding}
 								{onInsertToNote}
 								{shareMode}
+								{agentMode}
+								{onAgentRetry}
 							/>
 						{/each}
 					</ul>

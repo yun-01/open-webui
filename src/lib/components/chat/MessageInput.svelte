@@ -20,6 +20,13 @@
 	import { createPicker, getAuthToken } from '$lib/utils/google-drive-picker';
 	import { pickAndDownloadFile } from '$lib/utils/onedrive-file-picker';
 	import { KokoroWorker } from '$lib/workers/KokoroWorker';
+	import { uploadAgentAttachment } from '$lib/apis/agentLauncher';
+	import {
+		AGENT_ATTACHMENT_ACCEPT,
+		agentCatalog,
+		isAgentLauncherModel,
+		validateAgentAttachmentClient
+	} from '$lib/stores/agentLauncher';
 
 	const dispatch = createEventDispatcher();
 
@@ -154,6 +161,8 @@
 	export let contextUsage = null;
 	export let contextCompactionEnabled = false;
 	export let embedded = false;
+	export let agentMode = false;
+	export let agentLabel = '';
 	export let callActive = false;
 	export let callEnabled = true;
 
@@ -1145,6 +1154,43 @@
 	const inputFilesHandler = async (inputFiles) => {
 		console.log('Input files handler called with:', inputFiles);
 
+		if (agentMode) {
+			const existingCount = files.filter((f) => f?.type === 'file').length;
+			const validation = validateAgentAttachmentClient(inputFiles, existingCount);
+			if (!validation.ok) {
+				toast.error(validation.error);
+				return;
+			}
+			const file = validation.file;
+			const tempItemId = uuidv4();
+			const fileItem: Record<string, any> = {
+				type: 'file',
+				file: '',
+				id: null,
+				url: '',
+				name: file.name,
+				collection_name: '',
+				status: 'uploading',
+				size: file.size,
+				error: '',
+				itemId: tempItemId
+			};
+			files = [...files, fileItem];
+			try {
+				const uploadedFile = await uploadAgentAttachment(localStorage.token, file);
+				fileItem.status = 'uploaded';
+				fileItem.file = uploadedFile;
+				fileItem.id = uploadedFile.id;
+				fileItem.url = `${WEBUI_API_BASE_URL}/files/${uploadedFile.id}`;
+				fileItem.name = uploadedFile.filename ?? file.name;
+				files = files;
+			} catch (err) {
+				toast.error(err instanceof Error ? err.message : '附件上传失败，请重试');
+				files = files.filter((item) => item.itemId !== tempItemId);
+			}
+			return;
+		}
+
 		if (
 			($config?.file?.max_count ?? null) !== null &&
 			files.length + inputFiles.length > $config?.file?.max_count
@@ -1303,7 +1349,7 @@
 
 		// Check if the dropped data is a sidebar chat, folder, note, or model item
 		const textData = e.dataTransfer?.getData('text/plain');
-		if (textData) {
+		if (textData && !agentMode) {
 			try {
 				const data = JSON.parse(textData);
 				if (data.type === 'chat' && data.id) {
@@ -1361,7 +1407,7 @@
 				} else if (data.type === 'model' && data.id) {
 					// Find the model from the store and set as @-selected model
 					const model = $models.find((m) => m.id === data.id);
-					if (model) {
+					if (model && !isAgentLauncherModel(model, $agentCatalog)) {
 						atSelectedModel = model;
 					}
 					dragged = false;
@@ -1431,7 +1477,7 @@
 					onSelect: (e) => {
 						const { type, data } = e;
 
-						if (type === 'model') {
+						if (type === 'model' && !agentMode) {
 							atSelectedModel = data;
 						}
 
@@ -1440,6 +1486,7 @@
 
 					insertTextHandler: insertTextAtCursor,
 					onUpload: (e) => {
+						if (agentMode) return;
 						const { type, data } = e;
 
 						if (type === 'file') {
@@ -1520,29 +1567,36 @@
 				},
 				render: getSuggestionRenderer(CommandSuggestionList, {
 					i18n,
-					canCompact: () => !!history?.currentId && contextCompactionEnabled,
+					canCompact: () => !agentMode && !!history?.currentId && contextCompactionEnabled,
 					compactDisabled: () => isActive,
-					canStatus: () => !!history?.currentId,
+					canStatus: () => !agentMode && !!history?.currentId,
 					canFork: () =>
+						!agentMode &&
 						!!history?.currentId &&
 						($_user?.role === 'admin' || ($_user?.permissions?.chat?.import ?? true)),
 					forkDisabled: () => isActive,
-					canTemporary: () => canToggleTemporary,
+					canTemporary: () => !agentMode && canToggleTemporary,
 					hasChatContent: hasChatContent,
 					temporaryEnabled: () => $temporaryChatEnabled === true,
 					contextUsage: () => statusContextUsage,
 					onCompact: compactHandler,
 					onStatus: statusHandler,
 					onFork: forkHandler,
-					onModel: () => modelSelector?.open(),
-					onCompare: openComparison,
+					onModel: () => {
+						if (!agentMode) modelSelector?.open();
+					},
+					onCompare: () => {
+						if (!agentMode) openComparison();
+					},
 					onSettings: () => showSettings.set(true),
-					onTemporary: temporaryHandler,
+					onTemporary: () => {
+						if (!agentMode) temporaryHandler();
+					},
 					onCreateSkill: createSkillHandler,
 					onSelect: (e) => {
 						const { type, data } = e;
 
-						if (type === 'model') {
+						if (type === 'model' && !agentMode) {
 							atSelectedModel = data;
 						}
 
@@ -1817,8 +1871,9 @@
 						bind:this={filesInputElement}
 						bind:files={inputFiles}
 						type="file"
+						accept={agentMode ? AGENT_ATTACHMENT_ACCEPT : undefined}
 						hidden
-						multiple
+						multiple={!agentMode}
 						on:change={async () => {
 							if (inputFiles && inputFiles.length > 0) {
 								const _inputFiles = Array.from(inputFiles);
@@ -1862,13 +1917,15 @@
 							dispatch('submit', prompt);
 						}}
 					>
-						<button
-							id="generate-message-pair-button"
-							type="button"
-							aria-label={$i18n.t('Generate message pair')}
-							class="hidden"
-							on:click={() => createMessagePair(prompt)}
-						/>
+						{#if !agentMode}
+							<button
+								id="generate-message-pair-button"
+								type="button"
+								aria-label={$i18n.t('Generate message pair')}
+								class="hidden"
+								on:click={() => createMessagePair(prompt)}
+							></button>
+						{/if}
 
 						{#if askUser?.show}
 							<div class="mx-1">
@@ -2222,7 +2279,7 @@
 															stopResponse();
 														}
 
-														if (prompt === '' && e.key == 'ArrowUp') {
+														if (!agentMode && prompt === '' && e.key == 'ArrowUp') {
 															e.preventDefault();
 
 															const userMessageElement = [
@@ -2306,7 +2363,11 @@
 																				}
 																			);
 
-																			await uploadFileHandler(file, true, { context: 'full' });
+																			if (agentMode) {
+																				await inputFilesHandler([file]);
+																			} else {
+																				await uploadFileHandler(file, true, { context: 'full' });
+																			}
 																		}
 																	}
 																} else {
@@ -2328,6 +2389,27 @@
 
 							<div class=" flex justify-between mt-0.5 mb-2 mx-0.5 max-w-full" dir="ltr">
 								<div class="ml-1 self-end flex items-center">
+									{#if agentMode}
+										<Tooltip
+											content={files.length >= 1
+												? '每次任务最多附带一个需求文件（≤5 MiB）'
+												: '上传需求文件（.txt / .md / .json / .docx，≤5 MiB）'}
+											placement="top"
+										>
+											<button
+												type="button"
+												id="agent-upload-file-button"
+												disabled={files.length >= 1}
+												on:click={() => {
+													filesInputElement?.click();
+												}}
+												class="bg-transparent hover:bg-gray-100 text-gray-700 dark:text-white dark:hover:bg-gray-800 rounded-full size-[1.875rem] flex justify-center items-center outline-hidden focus:outline-hidden shrink-0 disabled:opacity-40"
+												aria-label="上传需求文件"
+											>
+												<PlusAlt className="size-5" />
+											</button>
+										</Tooltip>
+									{:else}
 									<InputMenu
 										onCompare={openComparison}
 										bind:files
@@ -2448,6 +2530,7 @@
 												<Component className="size-4.5" strokeWidth="1.5" />
 											</button>
 										</IntegrationsMenu>
+									{/if}
 									{/if}
 
 									{#if hasChatVariables}
@@ -2696,17 +2779,25 @@
 								</div>
 
 								<div class="self-end flex space-x-1 mr-1 min-w-0 gap-[0.03125rem]">
-									<div class="flex min-w-0 max-w-[10rem] items-center sm:max-w-[13rem]">
-										<ModelSelector
-											bind:this={modelSelector}
-											bind:selectedModels
-											showSetDefault={!history?.currentId}
-											placement="auto"
-											align="end"
-											triggerClassName="items-center gap-1.5 rounded-lg pl-2 pr-1.5 py-1 text-[0.8125rem] font-normal text-gray-600 transition-colors duration-100 hover:bg-gray-50/40 hover:text-gray-700 dark:text-gray-300 dark:hover:bg-gray-800/40 dark:hover:text-gray-200"
-										/>
-									</div>
-									<ModelControls selectedModels={selectedModelIds} />
+									{#if agentMode}
+										<div
+											class="flex min-w-0 max-w-[13rem] items-center rounded-lg px-2 py-1 text-[0.8125rem] text-gray-600 dark:text-gray-300 select-none"
+										>
+											<span class="truncate">{agentLabel || '测试用例生成'}</span>
+										</div>
+									{:else}
+										<div class="flex min-w-0 max-w-[10rem] items-center sm:max-w-[13rem]">
+											<ModelSelector
+												bind:this={modelSelector}
+												bind:selectedModels
+												showSetDefault={!history?.currentId}
+												placement="auto"
+												align="end"
+												triggerClassName="items-center gap-1.5 rounded-lg pl-2 pr-1.5 py-1 text-[0.8125rem] font-normal text-gray-600 transition-colors duration-100 hover:bg-gray-50/40 hover:text-gray-700 dark:text-gray-300 dark:hover:bg-gray-800/40 dark:hover:text-gray-200"
+											/>
+										</div>
+										<ModelControls selectedModels={selectedModelIds} />
+									{/if}
 
 									{#if isActive && prompt === '' && files.length === 0}
 										<div class=" flex items-center">

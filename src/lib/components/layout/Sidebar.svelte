@@ -36,6 +36,7 @@
 		setChatActive,
 		setChatReadAt
 	} from '$lib/stores/chatList';
+	import { agentCatalog } from '$lib/stores/agentLauncher';
 	import { onMount, getContext, tick, onDestroy } from 'svelte';
 
 	const i18n: any = getContext('i18n');
@@ -830,6 +831,14 @@
 		}
 	};
 
+	const openAgentHandler = async (pipeId: string) => {
+		selectedChatId = null;
+		selectedFolder.set(null);
+		closeMobileSidebar();
+		await temporaryChatEnabled.set(false);
+		await goto(`/?agent=${encodeURIComponent(pipeId)}`);
+	};
+
 	const itemClickHandler = async () => {
 		selectedChatId = null;
 		chatId.set('');
@@ -1011,6 +1020,32 @@
 							</a>
 						</Tooltip>
 					</div>
+
+					{#if $agentCatalog.length > 0}
+						{#each $agentCatalog as agentEntry (agentEntry.pipe_id)}
+							<div>
+								<Tooltip content={agentEntry.display_title} placement="right">
+									<a
+										class="cursor-pointer flex size-8 items-center justify-center transition group"
+										href={`/?agent=${encodeURIComponent(agentEntry.pipe_id)}`}
+										draggable="false"
+										on:click={async (e) => {
+											e.stopImmediatePropagation();
+											e.preventDefault();
+											await openAgentHandler(agentEntry.pipe_id);
+										}}
+										aria-label={agentEntry.display_title}
+									>
+										<div
+											class="self-center flex size-[calc(30px*var(--app-text-scale,1))] items-center justify-center rounded-lg transition group-hover:bg-gray-100 dark:group-hover:bg-gray-900"
+										>
+											<span class="text-xs font-semibold">A</span>
+										</div>
+									</a>
+								</Tooltip>
+							</div>
+						{/each}
+					{/if}
 
 					<div>
 						<Tooltip content={$i18n.t('Search')} placement="right">
@@ -1237,6 +1272,42 @@
 								<HotkeyHint name="newChat" className=" hover-reveal " />
 							</a>
 						</div>
+
+						{#if $agentCatalog.length > 0}
+							<div id="sidebar-agent-menu" class="px-1 pt-1 pb-0.5">
+								<div class="px-2 py-1 text-[11px] font-medium text-gray-500 dark:text-gray-400">
+									Agent
+								</div>
+								{#each $agentCatalog as agentEntry (agentEntry.pipe_id)}
+									{@const activeAgent =
+										$page.url.pathname === '/' &&
+										$page.url.searchParams.get('agent') === agentEntry.pipe_id}
+									<a
+										class="group flex items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-900 transition outline-none {activeAgent
+											? 'bg-gray-100 dark:bg-gray-900 font-medium'
+											: ''}"
+										href={`/?agent=${encodeURIComponent(agentEntry.pipe_id)}`}
+										draggable="false"
+										on:click={async (e) => {
+											e.preventDefault();
+											await openAgentHandler(agentEntry.pipe_id);
+										}}
+										aria-label={agentEntry.display_title}
+									>
+										<span class="truncate text-[0.8125rem] leading-5">
+											{agentEntry.display_title}
+										</span>
+										{#if !agentEntry.configuration_ready || !agentEntry.model_ready}
+											<span
+												class="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+											>
+												待配置
+											</span>
+										{/if}
+									</a>
+								{/each}
+							</div>
+						{/if}
 
 						<div class="px-1 flex justify-center text-gray-700 dark:text-gray-300">
 							<button
@@ -1604,6 +1675,7 @@
 													updatedAt={chat.updated_at}
 													lastReadAt={chat.last_read_at}
 													active={chat.active ?? false}
+													isAgentChat={Boolean(chat.agent_binding)}
 													{shiftKey}
 													selected={selectedChatId === chat.id}
 													on:select={() => {
@@ -1669,6 +1741,7 @@
 											updatedAt={chat.updated_at}
 											lastReadAt={chat.last_read_at}
 											active={chat.active ?? false}
+											isAgentChat={Boolean(chat.agent_binding)}
 											{shiftKey}
 											selected={selectedChatId === chat.id}
 											on:select={() => {
