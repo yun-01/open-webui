@@ -99,17 +99,19 @@ class ImportConfigForm(BaseModel):
 
 @router.post('/import', response_model=dict)
 async def import_config(request: Request, form_data: ImportConfigForm, user=Depends(get_admin_user)):
+    from open_webui.utils.agent_launcher import AGENT_REGISTRY_CONFIG_KEY
     from open_webui.utils.mfa import update_mfa_config
 
-    await update_mfa_config(request, form_data.config)
+    sanitized_config = {k: v for k, v in form_data.config.items() if k != AGENT_REGISTRY_CONFIG_KEY}
+    await update_mfa_config(request, sanitized_config)
     await publish_event(
         request,
         EVENTS.CONFIG_IMPORTED,
         actor=user,
         subject_id='import',
-        data={'keys': list(form_data.config.keys())},
+        data={'keys': list(sanitized_config.keys())},
     )
-    return await Config.get_all()
+    return {k: v for k, v in (await Config.get_all()).items() if k != AGENT_REGISTRY_CONFIG_KEY}
 
 
 ############################
@@ -119,7 +121,9 @@ async def import_config(request: Request, form_data: ImportConfigForm, user=Depe
 
 @router.get('/export', response_model=dict)
 async def export_config(user=Depends(get_admin_user)):
-    return await Config.get_all()
+    from open_webui.utils.agent_launcher import AGENT_REGISTRY_CONFIG_KEY
+
+    return {k: v for k, v in (await Config.get_all()).items() if k != AGENT_REGISTRY_CONFIG_KEY}
 
 
 @router.get('/namespace/{namespace}', response_model=dict)

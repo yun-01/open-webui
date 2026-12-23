@@ -185,13 +185,12 @@ class AuditLoggingMiddleware:
             return await self.app(scope, receive, send)
 
         # Keep sensitive operations in the audit trail without storing
-        # authentication payloads or personal Skill text.
+        # authentication payloads.
         capture_body = not request.url.path.startswith(
             (
                 '/api/v1/auths',
                 '/oauth/',
                 '/api/v1/agent-settings/me/external-connections/feishu',
-                '/api/v1/agent-settings/me/agent-skills/',
             )
         )
         async with self._audit_context(request) as context:

@@ -544,6 +544,14 @@ async def update_function_valves_by_id(
                 valves = Valves(**form_data)
 
                 valves_dict = valves.model_dump(exclude_unset=True)
+                from open_webui.utils.agent_launcher import (
+                    AGENT_PIPE_FUNCTION_ID,
+                    publish_agent_valves_atomic,
+                )
+
+                if id == AGENT_PIPE_FUNCTION_ID:
+                    return await publish_agent_valves_atomic(request, id, valves_dict, user)
+
                 await Functions.update_function_valves_by_id(id, valves_dict, db=db)
                 await publish_event(
                     request,
@@ -552,6 +560,8 @@ async def update_function_valves_by_id(
                     subject_id=id,
                 )
                 return valves_dict
+            except HTTPException:
+                raise
             except Exception as e:
                 log.exception(f'Error updating function values by id {id}: {e}')
                 raise HTTPException(
