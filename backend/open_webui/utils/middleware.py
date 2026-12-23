@@ -2404,6 +2404,77 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     if not isinstance(metadata.get('chat_id'), str):
         metadata['chat_id'] = ''
 
+    if metadata.get('agent_launcher'):
+        # Agent requests bypass ordinary chat pre-processing: folder prompts/files,
+        # model knowledge, global/model inlet & request filters, memory, web search,
+        # image generation, code interpreter, skills, builtin tools, and RAG injection.
+        from fastapi import status
+        from open_webui.models.files import Files
+        from open_webui.utils.access_control.files import has_access_to_file
+        from open_webui.utils.agent_launcher import (
+            MAX_AGENT_ATTACHMENT_BYTES,
+            validate_agent_attachment_filename,
+        )
+
+        form_data.pop('tool_ids', None)
+        form_data.pop('terminal_id', None)
+        form_data.pop('folder_id', None)
+        form_data.pop('features', None)
+        raw_files = form_data.pop('files', None)
+        user_msg = metadata.get('user_message') if isinstance(metadata.get('user_message'), dict) else None
+        effective_files = user_msg.get('files') if (user_msg and user_msg.get('files') is not None) else (
+            metadata.get('files') if metadata.get('files') is not None else raw_files
+        )
+        if effective_files:
+            if not isinstance(effective_files, list) or len(effective_files) > 1:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail='每次 Agent 任务最多只能附带一个需求文件',
+                )
+            item = effective_files[0]
+            file_id = item.get('id') if isinstance(item, dict) else None
+            if not isinstance(file_id, str) or not file_id or item.get('type', 'file') != 'file':
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail='请通过专用上传入口附加需求文件',
+                )
+            file_row = await Files.get_file_by_id(file_id)
+            if file_row is None or (
+                file_row.user_id != user.id
+                and user.role != 'admin'
+                and not await has_access_to_file(file_id, 'read', user)
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail='附件不存在或当前账号无权读取',
+                )
+            validate_agent_attachment_filename(file_row.filename or (file_row.meta or {}).get('name', ''))
+            file_size = (file_row.meta or {}).get('size')
+            if not isinstance(file_size, int) or file_size <= 0 or file_size > MAX_AGENT_ATTACHMENT_BYTES:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail='附件必须为非空文件且不超过 5 MiB',
+                )
+            metadata['files'] = effective_files
+        else:
+            metadata['files'] = []
+
+        chat_id = metadata.get('chat_id') or ''
+        user_message_id = metadata.get('user_message_id')
+        if is_saved_chat_id(chat_id) and user_message_id:
+            db_messages = await load_messages_from_db(chat_id, user_message_id)
+            form_data['messages'] = db_messages if db_messages else (form_data.get('messages') or [])
+        elif not isinstance(form_data.get('messages'), list):
+            if isinstance(user_msg, dict) and isinstance(user_msg.get('content'), str):
+                form_data['messages'] = [{'role': 'user', 'content': user_msg.get('content', '')}]
+            else:
+                form_data['messages'] = []
+
+        metadata['tools'] = {}
+        metadata['include_file_context'] = False
+        form_data['metadata'] = metadata
+        return form_data, metadata, [], False
+
     # Pipeline Inlet -> Filter Inlet -> Chat Memory -> Chat Web Search -> Chat Image Generation
     # -> Chat Code Interpreter (Form Data Update) -> (Default) Chat Tools Function Calling
     # -> Chat Files
@@ -2419,6 +2490,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                 available_model['id']
                 for available_model in request.app.state.MODELS.values()
                 if available_model.get('owned_by') != 'arena'
+                and not available_model.get('agent_launcher')
                 and not is_personal_model(available_model['id']) and available_model['id'] not in arena_model_ids
             ]
 
@@ -2429,6 +2501,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                 available_model['id']
                 for available_model in request.app.state.MODELS.values()
                 if available_model.get('owned_by') != 'arena'
+                and not available_model.get('agent_launcher')
                 and not is_personal_model(available_model['id'])
             ]
             selected_model_id = random.choice(arena_model_ids)
@@ -3876,10 +3949,12 @@ def update_assistant_message_from_stream(assistant_message, raw) -> bool:
 
 
 async def background_tasks_handler(ctx):
+    metadata = ctx['metadata']
+    if metadata.get('agent_launcher'):
+        return
     request = ctx['request']
     form_data = ctx['form_data']
     user = ctx['user']
-    metadata = ctx['metadata']
     tasks = ctx['tasks']
     event_emitter = ctx['event_emitter']
 
@@ -4115,6 +4190,8 @@ async def outlet_filter_handler(ctx):
     user = ctx['user']
     model = ctx['model']
     metadata = ctx['metadata']
+    if metadata.get('agent_launcher'):
+        return
     event_emitter = ctx.get('event_emitter')
     event_caller = ctx.get('event_caller')
 
@@ -4279,7 +4356,7 @@ async def non_streaming_chat_response_handler(response, ctx):
 
     chat_id = metadata.get('chat_id') or ''
     save_to_chat = is_saved_chat_id(chat_id)
-    continuing = bool(metadata.get('assistant_message_id'))
+    continuing = bool(metadata.get('assistant_message_id')) and not metadata.get('agent_launcher')
 
     if event_emitter:
         try:
@@ -4487,7 +4564,7 @@ async def streaming_chat_response_handler(response, ctx):
     event_caller = ctx['event_caller']
     chat_id = metadata.get('chat_id') or ''
     save_to_chat = is_saved_chat_id(chat_id)
-    continuing = bool(metadata.get('assistant_message_id'))
+    continuing = bool(metadata.get('assistant_message_id')) and not metadata.get('agent_launcher')
 
     extra_params = {
         '__event_emitter__': event_emitter,
@@ -4502,7 +4579,9 @@ async def streaming_chat_response_handler(response, ctx):
     }
 
     filter_functions = (
-        await get_filter_functions(request, model, metadata.get('filter_ids', [])) if ENABLE_FUNCTIONS else []
+        []
+        if metadata.get('agent_launcher')
+        else (await get_filter_functions(request, model, metadata.get('filter_ids', [])) if ENABLE_FUNCTIONS else [])
     )
 
     # Standard streaming response handler
@@ -4828,7 +4907,7 @@ async def streaming_chat_response_handler(response, ctx):
             # Initialize output: use existing from message if continuing, else create new
             existing_output = message.get('output') if message else None
             prior_output = []
-            if existing_output and metadata.get('assistant_message_id'):
+            if existing_output and metadata.get('assistant_message_id') and not metadata.get('agent_launcher'):
                 prior_output = list(existing_output)
                 if (
                     prior_output

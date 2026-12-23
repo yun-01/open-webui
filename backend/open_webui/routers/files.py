@@ -352,6 +352,8 @@ async def upload_file_handler(
         file_extension = file_extension[1:].lower() if file_extension else ''
 
         allowed_file_extensions = await Config.get('rag.file.allowed_extensions')
+        if file_metadata.get('agent_attachment'):
+            process = False
         if process and allowed_file_extensions:
             allowed_file_extensions = [ext for ext in allowed_file_extensions if ext]
 

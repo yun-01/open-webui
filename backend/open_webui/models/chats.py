@@ -308,6 +308,7 @@ class ChatTitleIdResponse(BaseModel):
     snippet: str | None = None
     active: bool = False
     archived: bool = False
+    agent_binding: dict | None = None
 
 
 class SharedChatResponse(BaseModel):

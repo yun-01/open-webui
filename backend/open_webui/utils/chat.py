@@ -223,6 +223,7 @@ async def generate_chat_completion(
                     available_model['id']
                     for available_model in list(request.app.state.MODELS.values())
                     if available_model.get('owned_by') != 'arena'
+                    and not available_model.get('agent_launcher')
                     and not is_personal_model(available_model['id']) and available_model['id'] not in model_ids
                 ]
 
@@ -233,6 +234,7 @@ async def generate_chat_completion(
                     available_model['id']
                     for available_model in list(request.app.state.MODELS.values())
                     if available_model.get('owned_by') != 'arena'
+                    and not available_model.get('agent_launcher')
                     and not is_personal_model(available_model['id'])
                 ]
                 selected_model_id = random.choice(model_ids)
@@ -370,6 +372,8 @@ async def chat_completed(request: Request, form_data: dict, user: Any):
     }
 
     try:
+        if model.get('agent_launcher'):
+            return data
         filter_functions = await get_filter_functions(request, model, metadata.get('filter_ids', []))
 
         result, _ = await process_filter_functions(

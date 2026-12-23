@@ -470,9 +470,17 @@ async def get_all_models(request, refresh: bool = False, user: UserModel = None)
 
     log.debug('get_all_models() returned %s models', len(models))
 
+    from open_webui.utils.agent_launcher import get_agent_registry
+
+    agent_registry = await get_agent_registry()
+    agent_entries = agent_registry.get('entries') or {}
+
     models_dict = {}
     for model in models:
         model = model.copy()
+        if model['id'] in agent_entries:
+            model['agent_launcher'] = True
+            model['agent_launcher_enabled'] = bool(agent_entries[model['id']].get('enabled'))
         if model.get('ollama'):
             # Keep the moving expiry in the API response, outside the registry signature.
             model['ollama'] = model['ollama'].copy()
@@ -491,6 +499,10 @@ async def get_all_models(request, refresh: bool = False, user: UserModel = None)
 
 
 async def check_model_access(user, model, model_info=None, db=None):
+    if model.get('agent_launcher'):
+        # Access and chat binding for registered Agent launcher pipes are enforced
+        # in chat_completion against Agent Service catalog authorization.
+        return
     if model.get('arena'):
         meta = model.get('info', {}).get('meta', {})
         access_grants = meta.get('access_grants', [])
@@ -583,6 +595,9 @@ async def get_filtered_models(models, user, db=None):
 
         filtered_models = []
         for model in models:
+            if model.get('agent_launcher'):
+                filtered_models.append(model)
+                continue
             if model.get('arena'):
                 meta = model.get('info', {}).get('meta', {})
                 access_grants = meta.get('access_grants', [])

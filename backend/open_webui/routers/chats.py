@@ -170,7 +170,29 @@ async def shared_chat_response(chat, user=None, db=None):
 async def add_active_state_to_chat_list(
     request: Request, chat_list: list[ChatTitleIdResponse]
 ) -> list[ChatTitleIdResponse]:
+    if not chat_list:
+        return chat_list
+
+    from sqlalchemy import select
+    from open_webui.internal.db import get_async_db
+    from open_webui.models.chats import Chat
+    from open_webui.utils.agent_launcher import get_agent_registry, get_chat_agent_binding
+
+    registry = await get_agent_registry()
+    chat_ids = [chat.id for chat in chat_list]
+    bindings_by_id: dict[str, dict] = {}
+    async with get_async_db() as session:
+        rows = (
+            await session.execute(select(Chat.id, Chat.meta, Chat.chat).where(Chat.id.in_(chat_ids)))
+        ).all()
+        for row_id, row_meta, row_chat in rows:
+            stub = type('ChatStub', (), {'meta': row_meta, 'chat': row_chat})()
+            binding = get_chat_agent_binding(stub, registry)
+            if binding is not None:
+                bindings_by_id[row_id] = binding
+
     for chat in chat_list:
+        chat.agent_binding = bindings_by_id.get(chat.id)
         chat.active = False
         if not await has_active_tasks(request.app.state.redis, chat.id):
             continue
@@ -825,14 +847,56 @@ async def create_new_chat(
     user=Depends(get_verified_user),
     db: AsyncSession = Depends(get_async_session),
 ):
-    if form_data.folder_id is not None and not await has_folder_write_access(user.id, form_data.folder_id, db=db):
+    from open_webui.utils.agent_launcher import (
+        format_agent_chat_title,
+        get_agent_registry,
+        get_visible_agent_entries,
+        is_enabled_agent_pipe,
+        is_registered_agent_pipe,
+    )
+
+    registry = await get_agent_registry(db=db)
+    raw_models = form_data.chat.get('models') if isinstance(form_data.chat, dict) else None
+    internal_meta = None
+    if isinstance(raw_models, list) and any(is_registered_agent_pipe(mid, registry) for mid in raw_models):
+        if len(raw_models) != 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail='Agent 会话只能绑定一个 Agent 入口，不能与普通模型或其他 Agent 混用',
+            )
+        pipe_id = raw_models[0]
+        if not is_enabled_agent_pipe(pipe_id, registry):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail='该 Agent 入口已停用',
+            )
+        visible = await get_visible_agent_entries(user.id, db=db)
+        matched = next((entry for entry in visible if entry['pipe_id'] == pipe_id), None)
+        if matched is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail='当前用户无权使用该 Agent 入口',
+            )
+        updated_chat = dict(form_data.chat)
+        updated_chat['models'] = [pipe_id]
+        updated_chat['title'] = format_agent_chat_title(matched['name'])
+        form_data = ChatForm(chat=updated_chat, variables=form_data.variables, folder_id=None)
+        internal_meta = {
+            'agent_binding': {
+                'pipe_id': pipe_id,
+                'project_id': matched['project_id'],
+                'agent_id': matched['agent_id'],
+                'name': matched['name'],
+            }
+        }
+    elif form_data.folder_id is not None and not await has_folder_write_access(user.id, form_data.folder_id, db=db):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=ERROR_MESSAGES.NOT_FOUND,
         )
 
     try:
-        chat = await Chats.insert_new_chat(str(uuid4()), user.id, form_data, db=db)
+        chat = await Chats.insert_new_chat(str(uuid4()), user.id, form_data, db=db, internal_meta=internal_meta)
         await publish_event(
             request,
             EVENTS.CHAT_CREATED,
@@ -860,7 +924,20 @@ async def import_chats(
     user=Depends(get_verified_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    from open_webui.utils.agent_launcher import get_agent_registry, is_registered_agent_pipe
+
     await require_chat_import_permission(request, user, db)
+    registry = await get_agent_registry(db=db)
+    for item in form_data.chats:
+        meta = item.meta if isinstance(item.meta, dict) else {}
+        chat_models = (item.chat or {}).get('models') if isinstance(item.chat, dict) else None
+        if 'agent_binding' in meta or (
+            isinstance(chat_models, list) and any(is_registered_agent_pipe(mid, registry) for mid in chat_models)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail='不支持将 Agent 会话导入为可运行会话',
+            )
 
     try:
         chats = await Chats.import_chats(user.id, form_data.chats, db=db)
@@ -1364,6 +1441,14 @@ async def compact_chat_by_id(
     if not chat:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=ERROR_MESSAGES.NOT_FOUND)
 
+    from open_webui.utils.agent_launcher import get_agent_registry, get_chat_agent_binding
+
+    if get_chat_agent_binding(chat, await get_agent_registry(db=db)) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail='Agent 会话不支持上下文压缩',
+        )
+
     if await has_active_tasks(request.app.state.redis, id):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -1451,8 +1536,51 @@ async def update_chat_by_id(
 ):
     chat = await Chats.get_chat_by_id_and_user_id(id, user.id, db=db)
     if chat:
-        touch = 'history' in form_data.chat or 'messages' in form_data.chat
-        chat = await Chats.update_chat_by_id(id, form_data.chat, db=db, touch=touch)
+        from open_webui.utils.agent_launcher import (
+            get_agent_registry,
+            get_chat_agent_binding,
+            is_registered_agent_pipe,
+        )
+
+        registry = await get_agent_registry(db=db)
+        binding = get_chat_agent_binding(chat, registry)
+        incoming = form_data.chat if isinstance(form_data.chat, dict) else {}
+        if binding is not None:
+            bound_pipe_id = binding['pipe_id']
+            if 'models' in incoming and incoming['models'] != [bound_pipe_id]:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail='Agent 会话已锁定绑定模型，不能更改',
+                )
+            existing_messages = ((chat.chat or {}).get('history') or {}).get('messages') or {}
+            incoming_messages = (
+                (incoming.get('history') or {}).get('messages')
+                if isinstance(incoming.get('history'), dict)
+                else None
+            )
+            if isinstance(incoming_messages, dict):
+                for mid, old_msg in existing_messages.items():
+                    if not isinstance(old_msg, dict) or old_msg.get('role') != 'user':
+                        continue
+                    new_msg = incoming_messages.get(mid)
+                    if isinstance(new_msg, dict) and new_msg.get('content') != old_msg.get('content'):
+                        raise HTTPException(
+                            status_code=status.HTTP_409_CONFLICT,
+                            detail='Agent 会话不支持编辑已提交的消息',
+                        )
+            incoming = {**incoming, 'models': [bound_pipe_id]}
+        else:
+            incoming_models = incoming.get('models')
+            if isinstance(incoming_models, list) and any(
+                is_registered_agent_pipe(mid, registry) for mid in incoming_models
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail='普通会话不能通过更新变更为 Agent 会话',
+                )
+
+        touch = 'history' in incoming or 'messages' in incoming
+        chat = await Chats.update_chat_by_id(id, incoming, db=db, touch=touch)
         if form_data.variables is not None:
             chat = (
                 await Chats.update_chat_variables_by_id(
@@ -1774,6 +1902,14 @@ async def fork_chat_by_id(
     if not chat:
         chat = ChatResponse.model_validate(await get_shared_chat_by_id(id, user=user, db=db))
 
+    from open_webui.utils.agent_launcher import get_agent_registry, get_chat_agent_binding
+
+    if get_chat_agent_binding(chat, await get_agent_registry(db=db)) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail='Agent 会话不支持分叉，请在原会话中操作当前任务',
+        )
+
     is_snapshot = chat.id == chat.share_id
     is_owner = chat.user_id == user.id
 
@@ -1887,6 +2023,13 @@ async def clone_chat_by_id(
 
     chat = await Chats.get_chat_by_id_and_user_id(id, user.id, db=db)
     if chat:
+        from open_webui.utils.agent_launcher import get_agent_registry, get_chat_agent_binding
+
+        if get_chat_agent_binding(chat, await get_agent_registry(db=db)) is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail='Agent 会话不支持复制，请从侧栏 Agent 菜单新建会话',
+            )
         updated_chat = {
             **chat.chat,
             'originalChatId': chat.id,
@@ -1971,6 +2114,14 @@ async def clone_shared_chat_by_id(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=ERROR_MESSAGES.NOT_FOUND,
+        )
+
+    from open_webui.utils.agent_launcher import get_agent_registry, get_chat_agent_binding
+
+    if get_chat_agent_binding(chat, await get_agent_registry(db=db)) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail='Agent 会话不支持复制分享副本',
         )
 
     updated_chat = {
@@ -2060,6 +2211,14 @@ async def share_chat_by_id(
     if not chat:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=ERROR_MESSAGES.ACCESS_PROHIBITED)
 
+    from open_webui.utils.agent_launcher import get_agent_registry, get_chat_agent_binding
+
+    if get_chat_agent_binding(chat, await get_agent_registry(db=db)) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail='Agent 会话不支持分享',
+        )
+
     # If a share already exists, re-snapshot it
     if chat.share_id:
         shared = await SharedChats.update(chat.share_id, form_data, db=db)
@@ -2147,6 +2306,14 @@ async def update_shared_chat_access_by_id(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=ERROR_MESSAGES.NOT_FOUND,
+        )
+
+    from open_webui.utils.agent_launcher import get_agent_registry, get_chat_agent_binding
+
+    if get_chat_agent_binding(chat, await get_agent_registry(db=db)) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail='Agent 会话不支持分享权限设置',
         )
 
     form_data.access_grants = await filter_allowed_access_grants(

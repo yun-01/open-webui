@@ -149,7 +149,7 @@ from open_webui.models.messages import Messages
 from open_webui.models.models import Models, normalize_model_tags
 from open_webui.models.groups import Groups, resolve_group_default_models
 from open_webui.models.users import Users
-from open_webui.routers import agent_settings
+from open_webui.routers import agent_launcher, agent_settings
 from open_webui.routers import (
     apps,
     analytics,
@@ -500,6 +500,13 @@ async def lifespan(app: FastAPI):
             log.warning('License data retrieval is still pending; continuing startup without it')
         except Exception as e:
             log.warning(f'License data retrieval failed during startup: {e}')
+
+    from open_webui.utils.agent_launcher import ensure_agent_registry_row
+
+    try:
+        await ensure_agent_registry_row()
+    except Exception as e:
+        log.warning(f'Failed to initialize Agent launcher registry row: {e}')
 
     app.state.startup_complete = True
     await publish_event(app, EVENTS.SYSTEM_STARTUP_COMPLETED, source='system')
@@ -876,6 +883,7 @@ app.mount('/ws', socket_app)
 app.include_router(ollama.router, prefix='/ollama', tags=['ollama'])
 app.include_router(openai.router, prefix='/openai', tags=['openai'])
 app.include_router(agent_settings.router, prefix='/api/v1/agent-settings', tags=['agent-settings'])
+app.include_router(agent_launcher.router, prefix='/api/v1/agent-launcher', tags=['agent-launcher'])
 
 
 app.include_router(pipelines.router, prefix='/api/v1/pipelines', tags=['pipelines'])
@@ -1162,7 +1170,117 @@ async def chat_completion(
     tasks = form_data.pop('background_tasks', None)
 
     metadata = {}
+    is_agent_launcher_request = False
+    is_agent_retry = False
+    agent_binding = None
     try:
+        from open_webui.utils.agent_launcher import (
+            get_agent_registry,
+            get_chat_agent_binding,
+            get_visible_agent_entries,
+            is_enabled_agent_pipe,
+            is_registered_agent_pipe,
+        )
+
+        agent_registry = await get_agent_registry()
+        raw_chat_id = form_data.get('chat_id') or ''
+        preloaded_chat = await Chats.get_chat_by_id(raw_chat_id) if is_saved_chat_id(raw_chat_id) else None
+        agent_binding = get_chat_agent_binding(preloaded_chat, agent_registry)
+
+        raw_msg_ids = form_data.get('message_ids')
+        requested_model_ids = [model_id] if isinstance(model_id, str) and model_id else []
+        if isinstance(raw_msg_ids, list):
+            for entry in raw_msg_ids:
+                if isinstance(entry, dict) and isinstance(entry.get('model_id'), str):
+                    requested_model_ids.append(entry['model_id'])
+        elif isinstance(raw_msg_ids, dict):
+            requested_model_ids.extend(k for k in raw_msg_ids.keys() if isinstance(k, str))
+
+        any_agent_pipe_requested = any(is_registered_agent_pipe(mid, agent_registry) for mid in requested_model_ids)
+        if agent_binding is not None or any_agent_pipe_requested:
+            is_agent_launcher_request = True
+            if model_item.get('direct', False):
+                raise HTTPException(status_code=409, detail='Agent 入口不支持直连模型调用')
+            if preloaded_chat is None or preloaded_chat.user_id != user.id:
+                raise HTTPException(
+                    status_code=409,
+                    detail='Agent 任务必须在本人已保存的正式会话中发送，请先创建会话',
+                )
+            if agent_binding is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail='普通会话不能调用 Agent 入口，请从侧栏 Agent 菜单发起新会话',
+                )
+            bound_pipe_id = agent_binding['pipe_id']
+            if (
+                not requested_model_ids
+                or len(set(requested_model_ids)) != 1
+                or model_id != bound_pipe_id
+                or (isinstance(raw_msg_ids, (list, dict)) and len(raw_msg_ids) != 1)
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail='当前 Agent 会话已固定绑定入口，不能切换或混用其他模型',
+                )
+            if not is_enabled_agent_pipe(bound_pipe_id, agent_registry):
+                raise HTTPException(
+                    status_code=403,
+                    detail='该 Agent 入口已停用，原会话仅供查看历史记录与成果',
+                )
+            visible_agents = await get_visible_agent_entries(user.id)
+            if not any(entry['pipe_id'] == bound_pipe_id for entry in visible_agents):
+                raise HTTPException(
+                    status_code=403,
+                    detail='当前账号已无权使用该 Agent 入口，原会话仅供查看历史记录与成果',
+                )
+            if form_data.get('regeneration_prompt'):
+                raise HTTPException(status_code=409, detail='Agent 会话不支持重新生成，请在原任务卡操作')
+
+            stored_messages = ((preloaded_chat.chat or {}).get('history') or {}).get('messages') or {}
+            incoming_user_msg = form_data.get('user_message') or form_data.get('parent_message')
+            incoming_assistant_id = form_data.get('assistant_message_id')
+            is_agent_retry = bool(form_data.get('agent_retry'))
+            if incoming_assistant_id:
+                existing_assistant = stored_messages.get(incoming_assistant_id)
+                if not is_agent_retry:
+                    raise HTTPException(status_code=409, detail='Agent 会话不支持通用重新生成，请在原任务卡操作')
+                if not existing_assistant:
+                    # First send may have failed before reaching Open WebUI; fall through to insert_chat_turn
+                    # using the exact same user_message and message_id.
+                    form_data.pop('assistant_message_id', None)
+                    incoming_assistant_id = None
+            if not incoming_assistant_id and isinstance(incoming_user_msg, dict):
+                um_id = incoming_user_msg.get('id')
+                um_parent = incoming_user_msg.get('parentId')
+                if um_parent is None:
+                    sibling_roots = [
+                        mid
+                        for mid, msg in stored_messages.items()
+                        if isinstance(msg, dict) and msg.get('role') == 'user' and msg.get('parentId') is None and mid != um_id
+                    ]
+                    if sibling_roots:
+                        raise HTTPException(status_code=409, detail='Agent 会话不支持编辑重发或分叉消息')
+                else:
+                    parent_msg = stored_messages.get(um_parent)
+                    if isinstance(parent_msg, dict):
+                        existing_children = [
+                            cid
+                            for cid in (parent_msg.get('childrenIds') or [])
+                            if cid != um_id and isinstance(stored_messages.get(cid), dict)
+                            and stored_messages[cid].get('role') == 'user'
+                        ]
+                        if existing_children:
+                            raise HTTPException(status_code=409, detail='Agent 会话不支持编辑重发或分叉消息')
+
+            if bound_pipe_id not in request.app.state.MODELS:
+                await get_all_models(request, user=user)
+            if bound_pipe_id not in request.app.state.MODELS:
+                raise HTTPException(status_code=403, detail='该 Agent 入口当前不可用，请联系管理员')
+
+            # Agent requests skip ordinary chat background tasks (title, tags, follow-ups).
+            tasks = None
+            form_data.pop('agent_retry', None)
+
         if is_personal_model(model_id):
             profile = await Models.get_model_by_id(model_id)
             if not agent_settings.owns_personal_model(profile, user) or model_item.get('direct', False):
@@ -1184,7 +1302,7 @@ async def chat_completion(
                 model_info and model_info.base_model_id and model_info.base_model_id not in request.app.state.MODELS
             )
 
-            if missing_base_model and profile:
+            if missing_base_model and (profile or is_agent_launcher_request):
                 raise Exception('Model not found')
             if missing_base_model and ENABLE_CUSTOM_MODEL_FALLBACK:
                 fallback_model_id = next(
@@ -1199,7 +1317,11 @@ async def chat_completion(
                     fallback_model = request.app.state.MODELS.get(fallback_model_id)
 
             # Check if user has access to the model
-            if not BYPASS_MODEL_ACCESS_CONTROL and (user.role != 'admin' or not BYPASS_ADMIN_ACCESS_CONTROL):
+            if (
+                not is_agent_launcher_request
+                and not BYPASS_MODEL_ACCESS_CONTROL
+                and (user.role != 'admin' or not BYPASS_ADMIN_ACCESS_CONTROL)
+            ):
                 try:
                     access_model_info = (
                         model_info.model_copy(update={'base_model_id': None})
@@ -1376,6 +1498,17 @@ async def chat_completion(
                 'model_controls': model_controls,
             },
         }
+
+        if is_agent_launcher_request:
+            metadata['agent_launcher'] = True
+            metadata['agent_binding'] = agent_binding
+            metadata['agent_retry'] = is_agent_retry
+            metadata['filter_ids'] = []
+            metadata['tool_ids'] = None
+            metadata['tool_servers'] = None
+            metadata['features'] = {}
+            metadata['folder_id'] = None
+            metadata['params']['model_controls'] = {}
 
         if is_new_chat:
             metadata['chat_id'] = str(uuid4())
@@ -1587,6 +1720,17 @@ async def chat_completion(
                         if any(entry.get('message_id') != assistant_message_id for entry in message_ids):
                             raise HTTPException(status_code=400, detail='Invalid response ID.')
                         metadata['user_message_id'] = message.get('parentId')
+                        if is_agent_launcher_request and metadata.get('agent_retry'):
+                            await Chats.upsert_message_to_chat_by_id_and_message_id(
+                                chat_id,
+                                assistant_message_id,
+                                {'content': '', 'error': None, 'done': False},
+                                touch=False,
+                            )
+                        if is_agent_launcher_request and not metadata.get('user_message') and message.get('parentId'):
+                            parent_msg = await Chats.get_message_by_id_and_message_id(chat_id, message.get('parentId'))
+                            if parent_msg:
+                                metadata['user_message'] = parent_msg
                     else:
                         turn = await Chats.insert_chat_turn(chat_id, user, user_message, message_ids)
                         event_emitter = await get_event_emitter(
@@ -1621,9 +1765,11 @@ async def chat_completion(
                                 log.exception('Failed to cancel chat.user_message timers for chat %s', chat_id)
 
                     if chat.user_id == user.id:
-                        selected_chat_models = user_message.get('models') or [
-                            entry['model_id'] for entry in message_ids
-                        ]
+                        selected_chat_models = (
+                            [agent_binding['pipe_id']]
+                            if is_agent_launcher_request and agent_binding
+                            else (user_message.get('models') or [entry['model_id'] for entry in message_ids])
+                        )
                         chat_fields = {'models': selected_chat_models}
                         if metadata.get('files') is not None:
                             chat_fields['files'] = metadata['files']
